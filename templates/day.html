@@ -25,7 +25,7 @@
     <li class="task-feed-row">
       <span class="feed-time">{{ t.best_time or '—' }}</span>
       <span class="feed-body">
-        <span class="feed-title">{{ t.name }} <span class="tier tier-{{ t.tier }}">Tier {{ t.tier }}</span></span>
+        <span class="feed-title">{{ t.name }} <span class="tier tier-{{ t.tier.split(' ')[-1] }}">{{ t.tier }}</span></span>
         <span class="feed-sub">{{ (t.content or t.format or '')[:180] }}</span>
         {% if t.link %}<a href="{{ t.link }}" target="_blank" rel="noopener" class="small">Open link</a>{% endif %}
       </span>

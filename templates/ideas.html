@@ -1,42 +1,78 @@
 {% extends "base.html" %}
 {% block content %}
+{% set published = ideas|selectattr('status','equalto','published')|list|length %}
+{% set in_progress = ideas|selectattr('status','equalto','in-progress')|list|length %}
+{% set archived = ideas|selectattr('status','equalto','archived')|list|length %}
 <div class="card">
   <div class="card-header">
-    <h1>Content Ideas</h1>
-    <div class="today-chip">Capture source ideas; each becomes daily posts across platforms</div>
+    <div>
+      <h1 style="margin:0;">Content Ideas</h1>
+      <span class="small">Capture source ideas; each can become daily posts across platforms.</span>
+    </div>
   </div>
 
-  <div class="form-row">
-    <input type="text" id="idea-title" placeholder="New idea title...">
-    <select id="idea-pillar">
-      <option value="">Pillar (optional)</option>
-      <option>Build in public</option>
-      <option>Code snippets</option>
-      <option>Architecture decisions</option>
-      <option>Case studies</option>
-      <option>Tooling & stack</option>
-      <option>Career & hiring</option>
-    </select>
-    <button class="btn" id="add-idea">Add Idea</button>
+  <div class="metrics-grid">
+    <div class="metric-card">
+      <div class="metric-value">{{ ideas|length }}</div>
+      <div class="metric-label">Total ideas</div>
+      <div class="metric-note">Every captured idea in this organization.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ in_progress }}</div>
+      <div class="metric-label">In progress</div>
+      <div class="metric-note">Ideas currently being developed.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ published }}</div>
+      <div class="metric-label">Published</div>
+      <div class="metric-note">Ideas that made it to production.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ archived }}</div>
+      <div class="metric-label">Archived</div>
+      <div class="metric-note">Ideas kept for reference but not active.</div>
+    </div>
   </div>
 
+  <div class="kb-card">
+    <h3>Add an idea</h3>
+    <div class="kb-sub">A short title is enough. Add a pillar to group ideas later.</div>
+    <div class="field-grid">
+      <div class="field"><label>Idea title *</label><input type="text" id="idea-title" placeholder="e.g. What we learned migrating to Postgres"></div>
+      <div class="field"><label>Pillar</label>
+        <select id="idea-pillar">
+          <option value="">No pillar</option>
+          <option>Build in public</option>
+          <option>Code snippets</option>
+          <option>Architecture decisions</option>
+          <option>Case studies</option>
+          <option>Tooling &amp; stack</option>
+          <option>Career &amp; hiring</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn" id="add-idea" style="background:#059669;">Add idea</button>
+    </div>
+  </div>
+
+  {% if ideas %}
   <table class="table">
     <thead>
       <tr>
         <th>Title</th>
         <th>Pillar</th>
         <th>Status</th>
-        <th>Source Date</th>
+        <th>Source</th>
         <th>Published</th>
         <th>Notes</th>
-        <th>Action</th>
       </tr>
     </thead>
     <tbody>
       {% for i in ideas %}
       <tr>
         <td><strong>{{ i.title }}</strong></td>
-        <td class="small">{{ i.pillar or '-' }}</td>
+        <td class="small">{{ i.pillar or '—' }}</td>
         <td>
           <select class="idea-status" data-id="{{ i.id }}">
             <option value="idea" {{ 'selected' if i.status=='idea' else '' }}>Idea</option>
@@ -45,14 +81,19 @@
             <option value="archived" {{ 'selected' if i.status=='archived' else '' }}>Archived</option>
           </select>
         </td>
-        <td>{{ i.source_date }}</td>
-        <td>{{ i.published_date or '-' }}</td>
+        <td class="small">{{ i.source_date or '—' }}</td>
+        <td class="small">{{ i.published_date or '—' }}</td>
         <td><input type="text" class="idea-notes" data-id="{{ i.id }}" value="{{ i.notes or '' }}" placeholder="notes..."></td>
-        <td></td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
+  {% else %}
+  <div class="empty-state">
+    <p>No ideas captured yet.</p>
+    <p class="small">Add your first idea above, or accept one from Intelligence.</p>
+  </div>
+  {% endif %}
 </div>
 {% endblock %}
 
@@ -61,14 +102,15 @@
 document.getElementById('add-idea').addEventListener('click', () => {
   const title = document.getElementById('idea-title').value.trim();
   const pillar = document.getElementById('idea-pillar').value;
-  if (!title) return alert('Enter a title');
+  if (!title) { showToast('Enter an idea title', 'error'); return; }
   fetch('/api/ideas', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ title, pillar })
   }).then(r => r.json()).then(d => {
     if (d.ok) location.reload();
-  });
+    else showToast(d.error || 'Could not add idea', 'error');
+  }).catch(() => showToast('Could not add idea — server unreachable', 'error'));
 });
 document.querySelectorAll('.idea-status').forEach(sel => {
   sel.addEventListener('change', () => {
@@ -77,7 +119,10 @@ document.querySelectorAll('.idea-status').forEach(sel => {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({ status: sel.value })
-    });
+    }).then(r => r.json()).then(d => {
+      if (d.ok) showToast('Idea status updated', 'success');
+      else showToast(d.error || 'Could not update status', 'error');
+    }).catch(() => showToast('Could not update status', 'error'));
   });
 });
 document.querySelectorAll('.idea-notes').forEach(inp => {
@@ -87,7 +132,10 @@ document.querySelectorAll('.idea-notes').forEach(inp => {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({ notes: inp.value })
-    });
+    }).then(r => r.json()).then(d => {
+      if (d.ok) showToast('Notes saved', 'success');
+      else showToast(d.error || 'Could not save notes', 'error');
+    }).catch(() => showToast('Could not save notes', 'error'));
   });
 });
 </script>

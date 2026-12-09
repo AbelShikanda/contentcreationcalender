@@ -304,6 +304,73 @@ def test_day_view_loads():
     assert "Month" in body and "Agenda" in body
 
 
+def test_move_task_between_dates_and_conflicts():
+    """POST task_date moves a task; platform and time conflicts return 409."""
+    client = app_module.app.test_client()
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        db.execute("DELETE FROM daily_tasks WHERE task_date IN ('2098-09-01','2098-09-02','2098-09-03')")
+        db.commit()
+
+    def create(day, platform_id):
+        resp = client.post("/api/tasks", json={"task_date": day, "platform_id": platform_id})
+        assert resp.status_code in (200, 409), resp.get_data(as_text=True)
+        return resp.get_json()["id"]
+
+    first = create("2098-09-01", 2)
+    moved = client.post(f"/api/task/{first}", json={"task_date": "2098-09-02"})
+    assert moved.status_code == 200, moved.get_data(as_text=True)
+    detail = client.get(f"/api/task/{first}").get_json()
+    assert detail["task_date"] == "2098-09-02"
+
+    second = create("2098-09-01", 2)
+    clash = client.post(f"/api/task/{first}", json={"task_date": "2098-09-01"})
+    assert clash.status_code == 409
+    assert clash.get_json()["conflict"] == "platform"
+
+    assert client.post(f"/api/task/{first}", json={"best_time": "09:00"}).status_code == 200
+    third = create("2098-09-03", 3)
+    assert client.post(f"/api/task/{third}", json={"best_time": "09:00"}).status_code == 200
+    time_clash = client.post(f"/api/task/{first}", json={"task_date": "2098-09-03"})
+    assert time_clash.status_code == 409
+    assert "already used" in time_clash.get_json()["error"]
+
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        db.execute("DELETE FROM daily_tasks WHERE task_date IN ('2098-09-01','2098-09-02','2098-09-03')")
+        db.commit()
+
+
+
+def test_settings_page_loads():
+    """Settings page should show organization, generation and danger sections."""
+    client = app_module.app.test_client()
+    resp = client.get("/org/1/settings")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    for text in ("Settings", "Organization", "Generation settings", "Danger zone"):
+        assert text in body, f"Missing settings section: {text}"
+
+
+def test_generation_settings_roundtrip():
+    """Generation settings should save and read back."""
+    client = app_module.app.test_client()
+    before = client.get("/api/orgs/1/generation-settings").get_json()["settings"]
+    old_max = before.get("max_generations_per_day", 10)
+    saved = client.post(
+        "/api/orgs/1/generation-settings",
+        json={"max_generations_per_day": 12, "generation_preference": "creative"},
+    )
+    assert saved.status_code == 200, saved.get_data(as_text=True)
+    after = client.get("/api/orgs/1/generation-settings").get_json()["settings"]
+    assert after["max_generations_per_day"] == 12
+    assert after["generation_preference"] == "creative"
+    client.post(
+        "/api/orgs/1/generation-settings",
+        json={"max_generations_per_day": old_max, "generation_preference": before.get("generation_preference", "balanced")},
+    )
+
+
 if __name__ == "__main__":
     tests = [
         test_calendar_page_loads,
@@ -325,6 +392,9 @@ if __name__ == "__main__":
         test_dashboard_page_loads,
         test_agenda_page_loads,
         test_day_view_loads,
+        test_move_task_between_dates_and_conflicts,
+        test_settings_page_loads,
+        test_generation_settings_roundtrip,
     ]
 
     passed = 0

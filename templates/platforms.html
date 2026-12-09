@@ -1,39 +1,62 @@
 {% extends "base.html" %}
 {% block content %}
+{% set active_count = platforms|selectattr('active')|list|length %}
+{% set inactive_count = platforms|length - active_count %}
 <div class="card">
   <div class="card-header">
-    <h1>Platforms</h1>
-    <div class="today-chip">Toggle active status to include/exclude from daily checklist</div>
+    <div>
+      <h1 style="margin:0;">Platforms</h1>
+      <span class="small">Active platforms are included in every generated daily schedule.</span>
+    </div>
+    <div class="view-switch">
+      <a href="{{ url_for('scheduler', org_id=org_id) }}" class="btn btn-sm">Scheduler</a>
+      <a href="{{ url_for('metrics', org_id=org_id) }}" class="btn btn-sm">Metrics</a>
+    </div>
   </div>
 
-  <table class="table">
-    <thead>
-      <tr>
-        <th>Platform</th>
-        <th>Format</th>
-        <th>Frequency</th>
-        <th>Best Time</th>
-        <th>Tier</th>
-        <th>Active</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for p in platforms %}
-      <tr>
-        <td><strong>{{ p.name }}</strong></td>
-        <td class="small">{{ p.format }}</td>
-        <td><span class="badge">{{ p.frequency }}</span></td>
-        <td>{{ p.best_time }}</td>
-        <td><span class="tier {{ p.tier.lower().replace(' ', '-') }}">{{ p.tier }}</span></td>
-        <td>
-          <button class="btn btn-sm btn-toggle-platform" data-id="{{ p.id }}" data-active="{{ p.active }}">
-            {{ 'Active' if p.active else 'Inactive' }}
-          </button>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="metrics-grid">
+    <div class="metric-card">
+      <div class="metric-value">{{ platforms|length }}</div>
+      <div class="metric-label">Total platforms</div>
+      <div class="metric-note">Every channel configured for this organization.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ active_count }}</div>
+      <div class="metric-label">Active</div>
+      <div class="metric-note">Included in daily task generation.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ inactive_count }}</div>
+      <div class="metric-label">Paused</div>
+      <div class="metric-note">Excluded from new schedules.</div>
+    </div>
+  </div>
+
+  <div class="platform-grid">
+    {% for p in platforms %}
+    <div class="platform-card {{ '' if p.active else 'platform-inactive' }}">
+      <div class="platform-card-top">
+        <div class="platform-name">
+          <h3>{{ p.name }}</h3>
+          <span class="muted">{{ p.format }}</span>
+        </div>
+        <span class="tier tier-{{ p.tier.split(' ')[-1] }}">{{ p.tier }}</span>
+      </div>
+      <div class="platform-meta">
+        <div><span>Frequency</span><strong>{{ p.frequency }}</strong></div>
+        <div><span>Best time</span><strong>{{ p.best_time }}</strong></div>
+      </div>
+      <button class="btn btn-sm btn-toggle-platform" data-id="{{ p.id }}" data-active="{{ p.active }}"
+              style="background:{{ '#059669' if p.active else '#4b5563' }};">
+        {{ 'Active — pause' if p.active else 'Paused — activate' }}
+      </button>
+    </div>
+    {% else %}
+    <div class="empty-state">
+      <p>No platforms configured.</p>
+    </div>
+    {% endfor %}
+  </div>
 </div>
 {% endblock %}
 
@@ -45,10 +68,10 @@ document.querySelectorAll('.btn-toggle-platform').forEach(btn => {
     fetch('/api/platforms/' + id + '/toggle', { method: 'POST' })
       .then(r => r.json())
       .then(d => {
-        btn.textContent = d.active ? 'Active' : 'Inactive';
-        btn.dataset.active = d.active;
+        if (d.error) { showToast(d.error, 'error'); return; }
         location.reload();
-      });
+      })
+      .catch(() => showToast('Could not update platform', 'error'));
   });
 });
 </script>

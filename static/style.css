@@ -1095,3 +1095,56 @@ body.sidebar-collapsed .collapse-btn svg { transform: rotate(180deg); }
   .hero-actions { width: 100%; }
   .hero-actions .btn { flex: 1; text-align: center; }
 }
+
+/* ---------- Phase 2b: drag and drop ---------- */
+.month-task[draggable="true"] { cursor: grab; }
+.month-task.dragging { opacity: 0.35; cursor: grabbing; }
+.month-day.drag-over {
+  border-color: var(--accent);
+  background: rgba(129, 140, 248, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.5);
+}
+.month-day.past.drag-over { border-color: var(--border); background: #0f0f10; box-shadow: none; }
+
+/* ---------- Phase 3: platforms, ideas, week view ---------- */
+.platform-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.8rem;
+}
+.platform-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #0f1117;
+}
+.platform-inactive { opacity: 0.62; }
+.platform-card-top { display: flex; justify-content: space-between; gap: 0.5rem; align-items: flex-start; }
+.platform-name { min-width: 0; }
+.platform-name h3 { margin: 0 0 0.15rem; font-size: 0.98rem; color: var(--text); }
+.platform-name .muted { display: block; font-size: 0.76rem; line-height: 1.4; }
+.platform-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.5rem;
+  border-top: 1px solid #1e1e21;
+  border-bottom: 1px solid #1e1e21;
+  padding: 0.55rem 0;
+}
+.platform-meta span { display: block; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-2); }
+.platform-meta strong { font-size: 0.82rem; color: var(--text); font-weight: 600; }
+
+.week-scroll { overflow-x: auto; padding-bottom: 0.35rem; }
+.week-grid { min-width: 900px; }
+.day-header { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.week-task-top { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; margin-bottom: 0.2rem; }
+.day-task strong { display: block; font-size: 0.84rem; }
+.week-scroll .feed-time { flex-basis: auto; }
+
+@media (max-width: 720px) {
+  .platform-grid { grid-template-columns: minmax(0, 1fr); }
+  .week-grid { min-width: 760px; }
+}

@@ -26,7 +26,7 @@
         <li class="task-feed-row">
           <span class="feed-time">{{ t.best_time or '—' }}</span>
           <span class="feed-body">
-            <span class="feed-title">{{ t.name }} <span class="tier tier-{{ t.tier }}">Tier {{ t.tier }}</span></span>
+            <span class="feed-title">{{ t.name }} <span class="tier tier-{{ t.tier.split(' ')[-1] }}">{{ t.tier }}</span></span>
             <span class="feed-sub">{{ (t.content or t.format or '')[:140] }}</span>
           </span>
           <span class="pill {{ 'green' if t.status == 'done' else ('amber' if t.status == 'pending' else '') }}">{{ t.status }}</span>

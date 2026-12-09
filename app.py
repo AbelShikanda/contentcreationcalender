@@ -1074,11 +1074,12 @@ def calendar(org_id):
         day_tasks = (
             db.execute(
                 """
-                SELECT dt.id, dt.status, dt.content, p.name, p.format, p.tier, p.default_content
+                SELECT dt.id, dt.status, dt.content, p.name, p.format, p.tier, p.default_content,
+                       COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time
                 FROM daily_tasks dt
                 JOIN platforms p ON p.id = dt.platform_id
                 WHERE dt.org_id = ? AND dt.task_date = ? AND dt.deleted = 0
-                ORDER BY p.best_time
+                ORDER BY best_time
                 """,
                 (org_id, d.isoformat()),
             )
@@ -1613,30 +1614,73 @@ def update_task(task_id):
         return err
     if "status" in data and data["status"] not in ("pending", "done", "skip"):
         return jsonify({"error": "invalid status"}), 400
+
+    target_date = exists["task_date"]
+    if "task_date" in data:
+        try:
+            target_date = parse_iso_date(data.get("task_date"), "task_date").isoformat()
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        data["task_date"] = target_date
+
+    source = db.execute(
+        """
+        SELECT dt.platform_id, p.best_time AS platform_default,
+               COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS effective_time
+        FROM daily_tasks dt
+        JOIN platforms p ON p.id = dt.platform_id
+        WHERE dt.id = ?
+        """,
+        (task_id,),
+    ).fetchone()
+
+    deleted_target_id = None
+    if target_date != exists["task_date"]:
+        target = db.execute(
+            "SELECT id, deleted FROM daily_tasks WHERE org_id = ? AND task_date = ? AND platform_id = ?",
+            (exists["org_id"], target_date, source["platform_id"]),
+        ).fetchone()
+        if target and not target["deleted"]:
+            return jsonify({
+                "error": "a task for this platform already exists on that date",
+                "conflict": "platform",
+            }), 409
+        if target and target["deleted"]:
+            deleted_target_id = target["id"]
+
+    candidate_time = None
     if "best_time" in data:
         value = (data.get("best_time") or "").strip()
-        if value:
-            if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", value):
-                return jsonify({"error": "best_time must be a valid HH:MM time"}), 400
-            conflict = db.execute(
-                """
-                SELECT dt.id, p.name
-                FROM daily_tasks dt
-                JOIN platforms p ON p.id = dt.platform_id
-                WHERE dt.org_id = ? AND dt.task_date = ? AND dt.deleted = 0 AND dt.id != ?
-                  AND COALESCE(NULLIF(dt.best_time, ''), p.best_time) = ?
-                LIMIT 1
-                """,
-                (exists["org_id"], exists["task_date"], task_id, value),
-            ).fetchone()
-            if conflict:
-                return jsonify({
-                    "error": f"that time is already used by {conflict['name']} on this day",
-                }), 409
+        if value and not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", value):
+            return jsonify({"error": "best_time must be a valid HH:MM time"}), 400
         data["best_time"] = value
+        candidate_time = value or (source["platform_default"] or "")
+    elif target_date != exists["task_date"]:
+        candidate_time = source["effective_time"] or ""
+
+    if candidate_time:
+        conflict = db.execute(
+            """
+            SELECT dt.id, p.name
+            FROM daily_tasks dt
+            JOIN platforms p ON p.id = dt.platform_id
+            WHERE dt.org_id = ? AND dt.task_date = ? AND dt.deleted = 0 AND dt.id != ?
+              AND COALESCE(NULLIF(dt.best_time, ''), p.best_time) = ?
+            LIMIT 1
+            """,
+            (exists["org_id"], target_date, task_id, candidate_time),
+        ).fetchone()
+        if conflict:
+            return jsonify({
+                "error": f"that time is already used by {conflict['name']} on that day",
+            }), 409
+
+    if deleted_target_id is not None:
+        db.execute("DELETE FROM daily_tasks WHERE id = ?", (deleted_target_id,))
+
     fields = []
     vals = []
-    for f in ("status", "content", "link", "notes", "best_time"):
+    for f in ("status", "content", "link", "notes", "best_time", "task_date"):
         if f in data:
             fields.append(f + " = ?")
             vals.append(data[f])
@@ -3617,6 +3661,37 @@ def knowledge(org_id):
         documents=[dict(r) for r in documents],
         pillars=[dict(r) for r in pillars],
         watch=[dict(r) for r in watch],
+    )
+
+
+@app.route("/org/<int:org_id>/settings")
+def settings_page(org_id):
+    db = get_db()
+    org = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    if not org:
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+    row = db.execute("SELECT * FROM generation_settings WHERE org_id = ?", (org_id,)).fetchone()
+    settings = dict(row) if row else {
+        "generation_preference": "balanced",
+        "prioritize_global": 1,
+        "auto_generate": 0,
+        "max_generations_per_day": 10,
+    }
+    counts = {}
+    for key, table in (("platforms", "platforms"), ("tasks", "daily_tasks"), ("ideas", "content_ideas")):
+        sql = f"SELECT COUNT(*) AS c FROM {table} WHERE org_id = ?"
+        if key == "tasks":
+            sql += " AND deleted = 0"
+        counts[key] = db.execute(sql, (org_id,)).fetchone()["c"]
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    return render_template(
+        "settings.html",
+        orgs=orgs,
+        current_org=org,
+        org_id=org_id,
+        settings=settings,
+        counts=counts,
     )
 
 

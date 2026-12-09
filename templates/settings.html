@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h1 style="margin:0;">Settings</h1>
+      <span class="small">Organization details and content generation defaults.</span>
+    </div>
+  </div>
+
+  <div class="split-grid">
+    <div class="kb-card">
+      <h3>Organization</h3>
+      <div class="kb-sub">Rename this workspace. The slug stays stable for local URLs.</div>
+      <div class="field-grid">
+        <div class="field field-full">
+          <label for="org-name">Name</label>
+          <input type="text" id="org-name" value="{{ current_org.name }}">
+        </div>
+        <div class="field">
+          <label>Slug</label>
+          <input type="text" value="{{ current_org.slug }}" readonly>
+        </div>
+        <div class="field">
+          <label>Created</label>
+          <input type="text" value="{{ current_org.created_at or '—' }}" readonly>
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="btn" style="background:#059669;" onclick="saveOrgSettings()">Save organization</button>
+        <a href="{{ url_for('knowledge', org_id=org_id) }}" class="btn" style="background:#4b5563;">Edit knowledge base</a>
+      </div>
+    </div>
+
+    <div class="kb-card">
+      <h3>At a glance</h3>
+      <div class="kb-sub">Current content footprint for this organization.</div>
+      <ul class="data-list">
+        <li><span class="dl-main">Platforms</span><span class="dl-meta">{{ counts.platforms }}</span></li>
+        <li><span class="dl-main">Scheduled tasks</span><span class="dl-meta">{{ counts.tasks }}</span></li>
+        <li><span class="dl-main">Ideas</span><span class="dl-meta">{{ counts.ideas }}</span></li>
+        <li><span class="dl-main">Session organization</span><span class="dl-meta">{{ current_org.name }}</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="kb-card" style="margin-top:1rem;">
+    <h3>Generation settings</h3>
+    <div class="kb-sub">Defaults used when generating content from a task drawer or the scheduler.</div>
+    <div class="field-grid">
+      <div class="field">
+        <label for="generation-preference">Preference</label>
+        <select id="generation-preference">
+          <option value="balanced" {{ 'selected' if settings.generation_preference == 'balanced' else '' }}>Balanced</option>
+          <option value="creative" {{ 'selected' if settings.generation_preference == 'creative' else '' }}>Creative</option>
+          <option value="conservative" {{ 'selected' if settings.generation_preference == 'conservative' else '' }}>Conservative</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="max-generations">Max generations per day</label>
+        <input type="number" id="max-generations" min="1" max="100" value="{{ settings.max_generations_per_day or 10 }}">
+      </div>
+      <div class="field field-full">
+        <label class="checkbox-row"><input type="checkbox" id="prioritize-global" {{ 'checked' if settings.prioritize_global else '' }}> Prioritize global intelligence and current events</label>
+        <label class="checkbox-row" style="margin-top:0.4rem;"><input type="checkbox" id="auto-generate" {{ 'checked' if settings.auto_generate else '' }}> Auto-generate drafts when tasks are created</label>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn" style="background:#059669;" onclick="saveGenerationSettings()">Save generation settings</button>
+    </div>
+  </div>
+
+  <div class="kb-card" style="margin-top:1rem;border-color:#7f1d1d;background:linear-gradient(180deg,rgba(127,29,29,0.16),#141416);">
+    <h3 style="color:#fca5a5;">Danger zone</h3>
+    <div class="kb-sub">Deleting an organization permanently removes its platforms, tasks, ideas, knowledge base, documents and uploaded files.</div>
+    <div class="form-actions">
+      <button class="btn" style="background:#7f1d1d;" onclick="deleteOrg()">Delete this organization</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const ORG_ID = {{ org_id }};
+const ORG_NAME = {{ current_org.name | tojson }};
+
+function saveOrgSettings() {
+  const name = document.getElementById('org-name').value.trim();
+  if (!name) { showToast('Organization name is required', 'error'); return; }
+  fetch('/api/orgs/' + ORG_ID, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ name: name }),
+  })
+    .then(r => r.json().then(data => ({ ok: r.ok, data: data })))
+    .then(res => {
+      if (res.ok && res.data.ok) {
+        showToast('Organization saved', 'success');
+        setTimeout(() => location.reload(), 600);
+      } else {
+        showToast((res.data && res.data.error) || 'Could not save organization', 'error');
+      }
+    })
+    .catch(() => showToast('Could not save organization — server unreachable', 'error'));
+}
+
+function saveGenerationSettings() {
+  const payload = {
+    generation_preference: document.getElementById('generation-preference').value,
+    max_generations_per_day: parseInt(document.getElementById('max-generations').value || '10', 10),
+    prioritize_global: document.getElementById('prioritize-global').checked ? 1 : 0,
+    auto_generate: document.getElementById('auto-generate').checked ? 1 : 0,
+  };
+  fetch('/api/orgs/' + ORG_ID + '/generation-settings', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  })
+    .then(r => r.json().then(data => ({ ok: r.ok, data: data })))
+    .then(res => {
+      if (res.ok && res.data.ok) showToast('Generation settings saved', 'success');
+      else showToast((res.data && res.data.error) || 'Could not save settings', 'error');
+    })
+    .catch(() => showToast('Could not save settings — server unreachable', 'error'));
+}
+
+function deleteOrg() {
+  const typed = prompt('Type the organization name to confirm deletion: ' + ORG_NAME);
+  if (typed === null) return;
+  if (typed.trim() !== ORG_NAME) {
+    showToast('Organization name did not match. Nothing was deleted.', 'error');
+    return;
+  }
+  if (!confirm('Delete "' + ORG_NAME + '" and all of its data? This cannot be undone.')) return;
+  fetch('/api/orgs/' + ORG_ID, { method: 'DELETE' })
+    .then(r => r.json().then(data => ({ ok: r.ok, data: data })))
+    .then(res => {
+      if (res.ok && res.data.ok) {
+        location.href = '/';
+      } else {
+        showToast((res.data && res.data.error) || 'Could not delete organization', 'error');
+      }
+    })
+    .catch(() => showToast('Could not delete organization — server unreachable', 'error'));
+}
+</script>
+{% endblock %}

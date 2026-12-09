@@ -32,7 +32,7 @@
         </thead>
         <tbody>
           {% for t in tasks_by_date.get(d, []) %}
-          <tr class="task-row tier-{{ t.tier|lower }}{% if t.content and t.content != t.default_content %} has-content{% endif %}" data-id="{{ t.id }}">
+          <tr class="task-row tier-{{ t.tier.split(' ')[-1] }}{% if t.content and t.content != t.default_content %} has-content{% endif %}" data-id="{{ t.id }}">
             <td class="time-col">{{ t.best_time }}</td>
             <td><strong>{{ t.name }}</strong> {% if t.content and t.content != t.default_content %}<span class="has-content-dot" title="Customized / generated content"></span>{% endif %}</td>
             <td><textarea class="content-input" data-id="{{ t.id }}" rows="2">{{ t.content or '' }}</textarea></td>

@@ -30,12 +30,15 @@
           <div class="month-day empty"></div>
         {% else %}
           {% set used_ids = day.used_ids %}
-          <div class="month-day {% if day.is_today %}today{% endif %}{% if day.iso < today.isoformat() %} past{% endif %}">
+          <div class="month-day {% if day.is_today %}today{% endif %}{% if day.iso < today.isoformat() %} past{% endif %}"
+               data-date="{{ day.iso }}">
             <span class="month-day-number">{{ day.date.day }}</span>
             {% for task in day.tasks %}
               <div class="month-task-wrap" style="position:relative;">
                 <button class="month-task status-{{ task.status }}{% if task.content and task.content != task.default_content %} has-content{% endif %}"
                         data-id="{{ task.id }}"
+                        data-task-date="{{ task.task_date }}"
+                        draggable="true"
                         onclick="openTaskDrawer({{ task.id }})">
                   <span class="task-dot"></span>
                   <span class="task-label">{{ task.name }}</span>
@@ -73,7 +76,7 @@
   </div>
 
   <div class="cal-hint" style="margin-top:0.75rem;font-size:0.8rem;color:#a1a1aa;">
-    Click a platform task to open its details drawer. Use + Add platform to schedule, × to remove any task. Past dates are read-only in the drawer.
+    Click a platform task to open its details drawer. Drag a task onto another day to reschedule it. Use + Add platform to schedule, × to remove any task. Past dates are read-only in the drawer.
   </div>
 </div>
 
@@ -182,6 +185,7 @@ let currentTaskId = null;
 let pendingDeleteId = null;
 let generatedResult = null;
 let dayTaskTimes = [];
+let draggedTaskId = null;
 const todayIso = new Date().toISOString().split('T')[0];
 
 function openTaskDrawer(taskId) {
@@ -206,7 +210,8 @@ function openTaskDrawer(taskId) {
 
       const tierBadge = document.getElementById('drawer-tier');
       tierBadge.textContent = (data.tier || '').toUpperCase();
-      tierBadge.className = 'tier tier-' + (data.tier || '3');
+      const tierKey = String(data.tier || '3').toLowerCase().replace('tier', '').trim().replace(/\s+/g, '-');
+      tierBadge.className = 'tier tier-' + tierKey;
 
       // Past dates are read-only: disable inputs, hide save, lock status
       const timeIn = document.getElementById('drawer-time');
@@ -513,6 +518,64 @@ function applyGeneratedContent() {
   generatedResult = null;
   showSaveError('Generated draft applied to Content/Notes fields. Review and click Save changes.');
 }
+
+function moveTask(taskId, targetDate) {
+  fetch('/api/task/' + taskId, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ task_date: targetDate }),
+  })
+    .then(r => r.json().then(data => ({ status: r.status, data: data })))
+    .then(res => {
+      if (res.status === 200 && res.data.ok) {
+        showInfoModal('Task moved to ' + targetDate + '.');
+        setTimeout(() => location.reload(), 650);
+      } else {
+        showSaveError(res.data.error || 'Could not move task.');
+      }
+    })
+    .catch(() => showSaveError('Could not move task — server unreachable'));
+}
+
+document.querySelectorAll('.month-task').forEach(el => {
+  el.addEventListener('dragstart', e => {
+    draggedTaskId = el.dataset.id;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', draggedTaskId);
+    el.classList.add('dragging');
+  });
+  el.addEventListener('dragend', () => {
+    el.classList.remove('dragging');
+    draggedTaskId = null;
+  });
+});
+
+document.querySelectorAll('.month-day[data-date]').forEach(day => {
+  const date = day.dataset.date;
+  const isPast = day.classList.contains('past');
+  day.addEventListener('dragover', e => {
+    if (isPast) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    day.classList.add('drag-over');
+  });
+  day.addEventListener('dragleave', e => {
+    if (!day.contains(e.relatedTarget)) day.classList.remove('drag-over');
+  });
+  day.addEventListener('drop', e => {
+    e.preventDefault();
+    day.classList.remove('drag-over');
+    if (isPast) {
+      showSaveError('Past dates cannot receive tasks.');
+      return;
+    }
+    const taskId = draggedTaskId || e.dataTransfer.getData('text/plain');
+    if (!taskId) return;
+    const source = document.querySelector('.month-task[data-id="' + taskId + '"]');
+    if (source && source.dataset.taskDate === date) return;
+    moveTask(taskId, date);
+  });
+});
 
 function showInfoModal(message) {
   document.getElementById('save-error-message').textContent = message;
