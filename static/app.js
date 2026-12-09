@@ -2,6 +2,7 @@
 (function () {
   const body = document.body;
   const STORAGE_KEY = "cc.sidebarCollapsed";
+  let lastFocused = null;
 
   if (localStorage.getItem(STORAGE_KEY) === "1") {
     body.classList.add("sidebar-collapsed");
@@ -55,6 +56,7 @@
   window.openOrgModal = function () {
     const modal = document.getElementById("org-modal");
     if (!modal) return;
+    lastFocused = document.activeElement;
     const input = document.getElementById("new-org-name");
     const error = document.getElementById("org-modal-error");
     if (input) input.value = "";
@@ -66,6 +68,8 @@
   window.closeOrgModal = function () {
     const modal = document.getElementById("org-modal");
     if (modal) modal.style.display = "none";
+    if (lastFocused && typeof lastFocused.focus === "function") lastFocused.focus();
+    lastFocused = null;
   };
 
   window.createOrg = function () {
@@ -116,6 +120,21 @@
         window.createOrg();
       }
     }
+    if (event.key === "Tab") {
+      const modal = document.getElementById("org-modal");
+      if (!modal || modal.style.display !== "block") return;
+      const focusable = modal.querySelectorAll('button, input, select, textarea, a[href]');
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
   });
 
   window.showToast = function (message, kind) {
@@ -124,6 +143,8 @@
       host = document.createElement("div");
       host.id = "toast-host";
       host.className = "toast-host";
+      host.setAttribute("role", "status");
+      host.setAttribute("aria-live", "polite");
       document.body.appendChild(host);
     }
     const toast = document.createElement("div");

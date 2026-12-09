@@ -75,6 +75,33 @@
     {% endfor %}
   </div>
 
+  <div class="month-mobile-list" aria-label="Month at a glance">
+    <div class="month-mobile-head">{{ month_name }} {{ year }} · tap a day to open it</div>
+    {% for week in weeks %}
+      {% for day in week %}
+        {% if day %}
+        <a class="month-mobile-day {% if day.is_today %}today{% endif %}" href="{{ url_for('day_view', org_id=org_id, date=day.iso) }}">
+          <span class="mmd-date">
+            <span class="mmd-dow">{{ day.date.strftime('%a') }}</span>
+            <strong>{{ day.date.day }}</strong>
+          </span>
+          <span class="mmd-main">
+            {% if day.tasks %}
+              <span class="mmd-summary">{{ day.tasks|length }} task{{ '' if day.tasks|length == 1 else 's' }}</span>
+              <span class="mmd-platforms">{{ day.tasks | map(attribute='name') | join(' · ') }}</span>
+            {% else %}
+              <span class="mmd-summary muted">No tasks</span>
+            {% endif %}
+          </span>
+          {% if day.total %}
+          <span class="mmd-progress">{{ day.done }}/{{ day.total }}</span>
+          {% endif %}
+        </a>
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+  </div>
+
   <div class="cal-hint" style="margin-top:0.75rem;font-size:0.8rem;color:#a1a1aa;">
     Click a platform task to open its details drawer. Drag a task onto another day to reschedule it. Use + Add platform to schedule, × to remove any task. Past dates are read-only in the drawer.
   </div>
