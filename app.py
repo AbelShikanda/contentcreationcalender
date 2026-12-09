@@ -1,0 +1,3660 @@
+import os
+import sqlite3
+import json
+import hashlib
+import ipaddress
+import logging
+import re
+import secrets
+import socket
+from calendar import month_name, monthcalendar
+from datetime import date, datetime, timedelta
+from flask import Flask, render_template, request, jsonify, redirect, url_for, g, session
+from werkzeug.exceptions import HTTPException
+from werkzeug.utils import secure_filename
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.environ.get("CONTENT_DB_PATH") or os.path.join(BASE_DIR, "content.db")
+UPLOAD_FOLDER = os.environ.get("CONTENT_UPLOAD_FOLDER") or os.path.join(BASE_DIR, "uploads")
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+
+def _load_secret_key():
+    """Use an explicit env key, else a persisted random local key."""
+    env_key = os.environ.get("CONTENT_SECRET_KEY")
+    if env_key:
+        return env_key
+    key_path = os.path.join(BASE_DIR, ".secret_key")
+    try:
+        if os.path.exists(key_path):
+            with open(key_path, "r", encoding="utf-8") as f:
+                stored = f.read().strip()
+            if stored:
+                return stored
+        key = secrets.token_hex(32)
+        with open(key_path, "w", encoding="utf-8") as f:
+            f.write(key)
+        try:
+            os.chmod(key_path, 0o600)
+        except OSError:
+            pass
+        return key
+    except OSError:
+        # Never fall back to a hard-coded key; a random per-process key is safer.
+        return secrets.token_hex(32)
+
+
+app = Flask(__name__)
+app.config["SECRET_KEY"] = _load_secret_key()
+app.config["DATABASE"] = DB_PATH
+app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB upload limit
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["JSON_SORT_KEYS"] = False
+
+ALLOWED_EXTENSIONS = {"pdf", "docx", "txt", "csv", "xlsx", "md"}
+
+# Make the app/content_engine package importable from app.py (app.py and app/ dir coexist)
+import sys as _sys
+_CONTENT_ENGINE_PATH = os.path.join(BASE_DIR, "app")
+if _CONTENT_ENGINE_PATH not in _sys.path:
+    _sys.path.insert(0, _CONTENT_ENGINE_PATH)
+from content_engine import generate_content, get_generation_history, restore_generation  # noqa: E402
+
+
+def get_db():
+    db = getattr(g, "_database", None)
+    if db is None:
+        db = g._database = sqlite3.connect(DB_PATH, timeout=30)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("PRAGMA busy_timeout = 5000")
+        try:
+            db.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.DatabaseError:
+            pass
+    return db
+
+
+@app.teardown_appcontext
+def close_connection(exception):
+    db = getattr(g, "_database", None)
+    if db is not None:
+        db.close()
+
+
+_DB_INITIALIZED = False
+
+
+def init_db():
+    global _DB_INITIALIZED
+    if _DB_INITIALIZED:
+        return
+    db = get_db()
+    db.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS organizations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            slug TEXT NOT NULL UNIQUE,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS platforms (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            format TEXT,
+            frequency TEXT DEFAULT 'Daily',
+            best_time TEXT,
+            tier TEXT DEFAULT 'Tier 1',
+            active INTEGER DEFAULT 1,
+            default_content TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        CREATE TABLE IF NOT EXISTS daily_tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            task_date TEXT NOT NULL,
+            platform_id INTEGER NOT NULL,
+            status TEXT DEFAULT 'pending',
+            content TEXT DEFAULT '',
+            link TEXT DEFAULT '',
+            notes TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            deleted INTEGER DEFAULT 0,
+            UNIQUE(org_id, task_date, platform_id),
+            FOREIGN KEY (org_id) REFERENCES organizations(id),
+            FOREIGN KEY (platform_id) REFERENCES platforms(id)
+        );
+        CREATE TABLE IF NOT EXISTS content_ideas (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            pillar TEXT,
+            status TEXT DEFAULT 'idea',
+            source_date TEXT,
+            published_date TEXT DEFAULT '',
+            notes TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        CREATE TABLE IF NOT EXISTS weekly_plan (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            day_of_week TEXT NOT NULL,
+            core_idea TEXT,
+            tier1_outputs TEXT,
+            tier2_outputs TEXT,
+            status TEXT DEFAULT 'pending',
+            notes TEXT DEFAULT '',
+            UNIQUE(org_id, day_of_week),
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        """
+    )
+    # Migrations for existing DBs
+    for tbl, col in [
+        ("platforms", "org_id"),
+        ("daily_tasks", "org_id"),
+        ("content_ideas", "org_id"),
+        ("weekly_plan", "org_id"),
+        ("platforms", "default_content"),
+        ("daily_tasks", "content"),
+        ("daily_tasks", "best_time"),
+    ]:
+        try:
+            db.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} TEXT DEFAULT ''")
+        except sqlite3.OperationalError:
+            pass
+    try:
+        db.execute("ALTER TABLE daily_tasks ADD COLUMN deleted INTEGER DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass
+
+    # Phase 1: Company intelligence database foundation (backward-compatible)
+    db.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS company_profiles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL UNIQUE,
+            company_name TEXT,
+            company_description TEXT,
+            industry TEXT,
+            sub_industry TEXT,
+            country TEXT,
+            city TEXT,
+            website TEXT,
+            products TEXT,
+            services TEXT,
+            target_audience TEXT,
+            customer_demographics TEXT,
+            unique_selling_points TEXT,
+            brand_positioning TEXT,
+            brand_voice TEXT,
+            communication_style TEXT,
+            marketing_objectives TEXT,
+            business_objectives TEXT,
+            competitors TEXT,
+            industry_keywords TEXT,
+            keywords_to_avoid TEXT,
+            preferred_language TEXT DEFAULT 'en',
+            notes TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_company_profiles_org ON company_profiles(org_id);
+
+        CREATE TABLE IF NOT EXISTS company_context (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            description TEXT,
+            category TEXT,
+            start_date TEXT,
+            end_date TEXT,
+            status TEXT DEFAULT 'active',
+            priority TEXT DEFAULT 'medium',
+            source TEXT,
+            notes TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_company_context_org ON company_context(org_id);
+        CREATE INDEX IF NOT EXISTS idx_company_context_org_date ON company_context(org_id, start_date, end_date);
+
+        CREATE TABLE IF NOT EXISTS company_social_profiles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            platform TEXT NOT NULL,
+            url TEXT NOT NULL,
+            last_checked TEXT,
+            http_status INTEGER,
+            verification_status TEXT DEFAULT 'unchecked',
+            retrieved_title TEXT,
+            retrieved_description TEXT,
+            retrieved_content TEXT,
+            last_successful_retrieval TEXT,
+            retrieval_error TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_company_social_profiles_org ON company_social_profiles(org_id);
+
+        CREATE TABLE IF NOT EXISTS company_documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            filename TEXT NOT NULL,
+            original_filename TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            file_type TEXT,
+            file_size INTEGER,
+            extracted_text TEXT,
+            extraction_status TEXT DEFAULT 'pending',
+            extraction_error TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_company_documents_org ON company_documents(org_id);
+
+        CREATE TABLE IF NOT EXISTS company_content_pillars (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT,
+            pillar_type TEXT DEFAULT 'primary',
+            active INTEGER DEFAULT 1,
+            sort_order INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_company_content_pillars_org ON company_content_pillars(org_id);
+
+        CREATE TABLE IF NOT EXISTS company_activities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            description TEXT,
+            activity_type TEXT,
+            start_date TEXT,
+            end_date TEXT,
+            priority TEXT DEFAULT 'medium',
+            status TEXT DEFAULT 'upcoming',
+            source TEXT,
+            verification_status TEXT DEFAULT 'unverified',
+            content_relevance TEXT,
+            shareable INTEGER DEFAULT 0,
+            requires_approval INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_company_activities_org ON company_activities(org_id);
+        CREATE INDEX IF NOT EXISTS idx_company_activities_org_date ON company_activities(org_id, start_date, end_date);
+
+        CREATE TABLE IF NOT EXISTS global_activities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            description TEXT,
+            category TEXT,
+            subcategory TEXT,
+            source_name TEXT,
+            source_url TEXT,
+            country TEXT,
+            region TEXT,
+            published_at TEXT,
+            discovered_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            event_date TEXT,
+            importance_score REAL DEFAULT 0,
+            verification_status TEXT DEFAULT 'unverified',
+            content_hash TEXT,
+            language TEXT DEFAULT 'en',
+            status TEXT DEFAULT 'active',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_global_activities_category ON global_activities(category);
+        CREATE INDEX IF NOT EXISTS idx_global_activities_published ON global_activities(published_at);
+        CREATE INDEX IF NOT EXISTS idx_global_activities_hash ON global_activities(content_hash);
+        CREATE INDEX IF NOT EXISTS idx_global_activities_source_url ON global_activities(source_url);
+
+        CREATE TABLE IF NOT EXISTS activity_sources (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            source_type TEXT NOT NULL,
+            url TEXT,
+            active INTEGER DEFAULT 1,
+            last_collected TEXT,
+            last_successful TEXT,
+            error_count INTEGER DEFAULT 0,
+            last_error TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS company_watch_topics (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            topic TEXT NOT NULL,
+            category TEXT,
+            keywords TEXT,
+            excluded_keywords TEXT,
+            geographic_scope TEXT DEFAULT 'global',
+            priority TEXT DEFAULT 'medium',
+            active INTEGER DEFAULT 1,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_company_watch_topics_org ON company_watch_topics(org_id);
+
+        CREATE TABLE IF NOT EXISTS organization_activity_matches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            activity_id INTEGER NOT NULL,
+            relevance_score REAL DEFAULT 0,
+            relevance_level TEXT DEFAULT 'not_relevant',
+            match_reason TEXT,
+            matched_keywords TEXT,
+            impact_type TEXT DEFAULT 'general_information',
+            review_status TEXT DEFAULT 'pending',
+            content_opportunity INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(org_id, activity_id),
+            FOREIGN KEY (org_id) REFERENCES organizations(id),
+            FOREIGN KEY (activity_id) REFERENCES global_activities(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_org_activity_matches_org ON organization_activity_matches(org_id);
+        CREATE INDEX IF NOT EXISTS idx_org_activity_matches_activity ON organization_activity_matches(activity_id);
+        CREATE INDEX IF NOT EXISTS idx_org_activity_matches_score ON organization_activity_matches(org_id, relevance_score);
+
+        CREATE TABLE IF NOT EXISTS content_generation_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            task_id INTEGER,
+            task_date TEXT,
+            platform_id INTEGER,
+            generation_version INTEGER DEFAULT 1,
+            context_snapshot TEXT,
+            generated_content TEXT,
+            platform_fields TEXT,
+            warnings TEXT,
+            quality_score REAL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id),
+            FOREIGN KEY (task_id) REFERENCES daily_tasks(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_content_generation_history_task ON content_generation_history(task_id);
+        CREATE INDEX IF NOT EXISTS idx_content_generation_history_org ON content_generation_history(org_id);
+
+        CREATE TABLE IF NOT EXISTS content_opportunities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            description TEXT,
+            source_type TEXT,
+            source_id INTEGER,
+            relevance_score REAL DEFAULT 0,
+            status TEXT DEFAULT 'open',
+            content_idea_id INTEGER,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id),
+            FOREIGN KEY (content_idea_id) REFERENCES content_ideas(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_content_opportunities_org ON content_opportunities(org_id);
+
+        CREATE TABLE IF NOT EXISTS content_idea_usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            idea_id INTEGER NOT NULL,
+            task_date TEXT,
+            platform_id INTEGER,
+            used_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id),
+            FOREIGN KEY (idea_id) REFERENCES content_ideas(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_content_idea_usage_org ON content_idea_usage(org_id);
+        CREATE INDEX IF NOT EXISTS idx_content_idea_usage_idea ON content_idea_usage(idea_id);
+
+        CREATE TABLE IF NOT EXISTS generation_settings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL UNIQUE,
+            generation_preference TEXT DEFAULT 'balanced',
+            prioritize_global INTEGER DEFAULT 1,
+            auto_generate INTEGER DEFAULT 0,
+            max_generations_per_day INTEGER DEFAULT 10,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS collection_jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_name TEXT NOT NULL,
+            status TEXT DEFAULT 'idle',
+            last_run TEXT,
+            last_successful TEXT,
+            error_message TEXT,
+            run_count INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        """
+    )
+    db.commit()
+
+    # Ensure content_opportunities has pillar column (backward-compatible)
+    try:
+        db.execute("ALTER TABLE content_opportunities ADD COLUMN pillar TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_daily_tasks_org_date ON daily_tasks(org_id, task_date, deleted)"
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_content_ideas_org_status ON content_ideas(org_id, status)"
+    )
+    db.commit()
+    _DB_INITIALIZED = True
+
+
+DAYS_OF_WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+app.jinja_env.globals["DAYS_OF_WEEK"] = DAYS_OF_WEEK
+
+# Base platform templates (shared structure, org-specific content customized at seed)
+BASE_PLATFORMS = [
+    ("LinkedIn", "Narrative post + image / document carousel", "Daily", "08:15", "Tier 1",
+     "{idea}. First person, professional. Add carousel."),
+    ("Instagram", "Reel + Story", "Daily", "08:30", "Tier 1",
+     "Instagram Reel: {idea}. Vertical video, captions on-screen. Story teaser."),
+    ("Instagram", "Story poll / Q&A / BTS - evening", "Daily", "20:00", "Tier 1",
+     "Instagram Story: poll or Q&A about {idea}."),
+    ("TikTok", "Vertical video (15-30s), hook in 3s", "Daily", "08:45", "Tier 1",
+     "TikTok: {idea}. Hook in first 3 seconds. One tip only."),
+    ("YouTube Shorts", "Vertical video (<=60s), loop-friendly single tip", "Daily", "09:00", "Tier 1",
+     "YouTube Short: {idea}. Single tip, loop-friendly."),
+    ("Facebook", "Post + link preview", "Daily", "09:15", "Tier 1",
+     "Facebook post: {idea}. Link preview + short summary."),
+    ("Reddit", "Value-first post (rotating subreddit)", "Daily", "12:00", "Tier 1",
+     "Reddit post: {idea}. Value-first, no hard sell. Follow sub rules."),
+    ("Pinterest", "Infographic / cheat-sheet pin", "Daily", "13:00", "Tier 1",
+     "Pinterest pin: infographic or cheat sheet about {idea}."),
+    ("Threads", "Casual thought / question - evening", "Daily", "18:00", "Tier 1",
+     "Threads: casual thought or question about {idea}."),
+    ("YouTube (long-form)", "Tutorial / architecture deep-dive", "Weekly", "Fri/Sun", "Tier 2",
+     "YouTube tutorial: {idea}. Full walkthrough."),
+    ("Dev.to", "Technical article / tutorial", "Weekly", "Tue/Thu", "Tier 2",
+     "Dev.to article: {idea}. Code-heavy tutorial."),
+    ("Medium", "Narrative / thought-leadership article", "Weekly", "Thu", "Tier 2",
+     "Medium article: {idea}. Narrative, polished."),
+    ("Hacker News", "Launch post / blog link", "As needed", "Launch day", "Tier 3",
+     "Hacker News launch: {idea}. Factual title, link to article."),
+    ("Product Hunt", "Product / feature launch", "As needed", "Launch day", "Tier 3",
+     "Product Hunt launch: {idea}. Maker-centric page."),
+    ("GitHub", "README / Discussions / repo", "Ongoing", "As needed", "Tier 3",
+     "GitHub: update README or start Discussion about {idea}."),
+]
+
+WEEKLY_PLAN_TEMPLATE = [
+    ("Mon", "Build-in-public update", "X thread, LinkedIn, IG Reel, TikTok, YT Shorts, FB, Reddit, Pinterest", "", "pending", ""),
+    ("Tue", "Code snippet / tutorial", "X tip, LinkedIn post, IG carousel, TikTok, YT Shorts, FB, Reddit, Pinterest", "Dev.to article", "pending", ""),
+    ("Wed", "Architecture / stack decision", "X thread, LinkedIn narrative, IG Reel, TikTok, YT Shorts, FB, Reddit, Pinterest", "", "pending", ""),
+    ("Thu", "Case study / client win", "X thread, LinkedIn post + doc, IG carousel, TikTok, YT Shorts, FB, Reddit, Pinterest", "Medium article", "pending", ""),
+    ("Fri", "Tooling / dev-tool review", "X tip, LinkedIn post, IG Reel, TikTok, YT Shorts, FB, Reddit, Pinterest", "YouTube long-form (edit)", "pending", ""),
+    ("Sat", "Community / engagement", "X replies, Threads question, IG Story Q&A, Reddit comment drop", "", "pending", ""),
+    ("Sun", "Planning / rest", "Schedule next week", "YouTube long-form (publish)", "pending", ""),
+]
+
+
+def org_name_to_slug(name):
+    slug = name.lower().strip()
+    slug = "".join(c if c.isalnum() else "-" for c in slug)
+    while "--" in slug:
+        slug = slug.replace("--", "-")
+    slug = slug.strip("-")
+    return slug or "org"
+
+
+def seed_org(org_id, org_name):
+    """Seed platforms + weekly plan for a new organization."""
+    db = get_db()
+    # Customize weekly plan core ideas per org
+    weekly = []
+    for dow, idea, t1, t2, status, notes in WEEKLY_PLAN_TEMPLATE:
+        weekly.append((dow, idea, t1, t2, status, notes))
+    db.executemany(
+        "INSERT INTO weekly_plan (org_id, day_of_week, core_idea, tier1_outputs, tier2_outputs, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [(org_id,) + w for w in weekly],
+    )
+    platforms = []
+    for p in BASE_PLATFORMS:
+        platforms.append((org_id,) + p)
+    db.executemany(
+        "INSERT INTO platforms (org_id, name, format, frequency, best_time, tier, default_content) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        platforms,
+    )
+    db.commit()
+
+
+def seed_default_orgs():
+    db = get_db()
+    count = db.execute("SELECT COUNT(*) AS c FROM organizations").fetchone()["c"]
+    if count > 0:
+        return
+    default_orgs = [
+        "Custom Software Engineering Company",
+        "Printshop / Branding Company",
+        "Guesthouse / Hospitality Company",
+        "Tour and Travel Company",
+    ]
+    for name in default_orgs:
+        slug = org_name_to_slug(name)
+        # ensure unique slug
+        base = slug
+        i = 2
+        while db.execute("SELECT id FROM organizations WHERE slug = ?", (slug,)).fetchone():
+            slug = base + "-" + str(i)
+            i += 1
+        cur = db.execute("INSERT INTO organizations (name, slug) VALUES (?, ?)", (name, slug))
+        org_id = cur.lastrowid
+        seed_org(org_id, name)
+    db.commit()
+
+
+def get_current_org_id():
+    """Return the selected org id, defaulting to the first org."""
+    org_id = session.get("org_id")
+    if not org_id:
+        row = get_db().execute("SELECT id FROM organizations ORDER BY id LIMIT 1").fetchone()
+        org_id = row["id"] if row else None
+        session["org_id"] = org_id
+    return org_id
+
+
+def parse_iso_date(value, field="date"):
+    """Parse an ISO date, raising a user-facing ValueError on bad input."""
+    text = "" if value is None else str(value).strip()
+    if not text:
+        raise ValueError(f"{field} is required")
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise ValueError(f"{field} must be a valid date in YYYY-MM-DD format")
+
+
+def require_org_access(resource_org_id):
+    """Return an error response when the resource is outside the session org."""
+    current = session.get("org_id")
+    if current is None:
+        return jsonify({"error": "no organization selected"}), 403
+    try:
+        if int(current) != int(resource_org_id):
+            return jsonify({"error": "forbidden: resource belongs to another organization"}), 403
+    except (TypeError, ValueError):
+        return jsonify({"error": "forbidden"}), 403
+    return None
+
+
+def ensure_tasks_for_date(org_id, task_date):
+    db = get_db()
+    dow = date.fromisoformat(task_date).strftime("%a")
+    wp = db.execute(
+        "SELECT core_idea FROM weekly_plan WHERE org_id = ? AND day_of_week = ?",
+        (org_id, dow),
+    ).fetchone()
+    core_idea = wp["core_idea"] if wp else ""
+    platforms = db.execute(
+        "SELECT * FROM platforms WHERE org_id = ? AND active = 1 ORDER BY tier, best_time",
+        (org_id,),
+    ).fetchall()
+    existing = {
+        row["platform_id"]
+        for row in db.execute(
+            "SELECT platform_id FROM daily_tasks WHERE org_id = ? AND task_date = ?",
+            (org_id, task_date),
+        ).fetchall()
+    }
+    for p in platforms:
+        if p["id"] in existing:
+            continue
+        content = p["default_content"] or ""
+        if "{idea}" in content and core_idea:
+            content = content.replace("{idea}", core_idea)
+        db.execute(
+            "INSERT INTO daily_tasks (org_id, task_date, platform_id, status, content) VALUES (?, ?, ?, 'pending', ?)",
+            (org_id, task_date, p["id"], content),
+        )
+    db.commit()
+
+
+def allowed_file(filename):
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def extract_document_text(file_path, file_type):
+    """Extract text from an uploaded document. Returns (text, error)."""
+    text = ""
+    error = None
+    try:
+        if file_type == "pdf":
+            try:
+                import PyPDF2
+                with open(file_path, "rb") as f:
+                    reader = PyPDF2.PdfReader(f)
+                    for page in reader.pages:
+                        try:
+                            text += (page.extract_text() or "") + "\n"
+                        except Exception:
+                            continue
+            except Exception as e:
+                error = f"PDF extraction unavailable: {e}"
+        elif file_type == "docx":
+            try:
+                import docx
+                d = docx.Document(file_path)
+                for para in d.paragraphs:
+                    text += para.text + "\n"
+                for table in d.tables:
+                    for row in table.rows:
+                        cells = [c.text for c in row.cells]
+                        text += " | ".join(cells) + "\n"
+            except Exception as e:
+                error = f"DOCX extraction unavailable: {e}"
+        elif file_type == "txt":
+            try:
+                with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except Exception as e:
+                error = f"TXT extraction unavailable: {e}"
+        elif file_type == "csv":
+            try:
+                import csv
+                with open(file_path, "r", encoding="utf-8", errors="replace", newline="") as f:
+                    reader = csv.reader(f)
+                    for row in reader:
+                        text += ", ".join(row) + "\n"
+            except Exception as e:
+                error = f"CSV extraction unavailable: {e}"
+        elif file_type == "xlsx":
+            try:
+                import openpyxl
+                wb = openpyxl.load_workbook(file_path, read_only=True)
+                for sheet in wb.sheetnames:
+                    ws = wb[sheet]
+                    text += f"Sheet: {sheet}\n"
+                    for row in ws.iter_rows(values_only=True):
+                        text += ", ".join(str(c) for c in row if c is not None) + "\n"
+            except Exception as e:
+                error = f"XLSX extraction unavailable: {e}"
+        elif file_type == "md":
+            try:
+                with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except Exception as e:
+                error = f"MD extraction unavailable: {e}"
+    except Exception as e:
+        error = f"Extraction failed: {e}"
+    return text, error
+
+
+_BOOTSTRAPPED = False
+
+
+def bootstrap():
+    """Initialize the database and seed defaults exactly once per process."""
+    global _BOOTSTRAPPED
+    if _BOOTSTRAPPED:
+        return
+    init_db()
+    seed_default_orgs()
+    _BOOTSTRAPPED = True
+
+
+@app.before_request
+def before_request():
+    bootstrap()
+    # Ensure an org is selected
+    if "org_id" not in session:
+        row = get_db().execute("SELECT id FROM organizations ORDER BY id LIMIT 1").fetchone()
+        if row:
+            session["org_id"] = row["id"]
+
+
+# ---------- Routes ----------
+
+@app.route("/")
+def index():
+    org_id = get_current_org_id()
+    return redirect(url_for("dashboard", org_id=org_id))
+
+
+@app.route("/org/<int:org_id>/dashboard")
+def dashboard(org_id):
+    db = get_db()
+    org = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    if not org:
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+
+    today = date.today()
+    today_iso = today.isoformat()
+    week_end = (today + timedelta(days=7)).isoformat()
+    ensure_tasks_for_date(org_id, today_iso)
+
+    def count(sql, params):
+        row = db.execute(sql, params).fetchone()
+        return row["c"] if row else 0
+
+    total_tasks = count(
+        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND deleted = 0", (org_id,)
+    )
+    done_tasks = count(
+        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND deleted = 0 AND status = 'done'",
+        (org_id,),
+    )
+    pending_tasks = count(
+        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND deleted = 0 AND status = 'pending'",
+        (org_id,),
+    )
+    overdue_tasks = count(
+        """
+        SELECT COUNT(*) AS c FROM daily_tasks
+        WHERE org_id = ? AND deleted = 0 AND status = 'pending' AND task_date < ?
+        """,
+        (org_id, today_iso),
+    )
+    today_total = count(
+        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND deleted = 0 AND task_date = ?",
+        (org_id, today_iso),
+    )
+    today_done = count(
+        """
+        SELECT COUNT(*) AS c FROM daily_tasks
+        WHERE org_id = ? AND deleted = 0 AND task_date = ? AND status = 'done'
+        """,
+        (org_id, today_iso),
+    )
+    upcoming_7 = count(
+        """
+        SELECT COUNT(*) AS c FROM daily_tasks
+        WHERE org_id = ? AND deleted = 0 AND task_date BETWEEN ? AND ?
+        """,
+        (org_id, today_iso, week_end),
+    )
+    ideas_total = count("SELECT COUNT(*) AS c FROM content_ideas WHERE org_id = ?", (org_id,))
+    ideas_published = count(
+        "SELECT COUNT(*) AS c FROM content_ideas WHERE org_id = ? AND status = 'published'",
+        (org_id,),
+    )
+    matches_pending = count(
+        "SELECT COUNT(*) AS c FROM organization_activity_matches WHERE org_id = ? AND review_status = 'pending'",
+        (org_id,),
+    )
+    pct = int((done_tasks / total_tasks) * 100) if total_tasks else 0
+    today_pct = int((today_done / today_total) * 100) if today_total else 0
+
+    task_select = """
+        SELECT dt.id, dt.task_date, dt.status, dt.content, dt.link,
+               p.id AS platform_id, p.name, p.format, p.tier,
+               COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time
+        FROM daily_tasks dt
+        JOIN platforms p ON p.id = dt.platform_id
+        WHERE dt.org_id = ? AND dt.deleted = 0
+    """
+    today_tasks = [
+        dict(r)
+        for r in db.execute(
+            task_select + " AND dt.task_date = ? ORDER BY best_time, p.tier",
+            (org_id, today_iso),
+        ).fetchall()
+    ]
+    overdue_list = [
+        dict(r)
+        for r in db.execute(
+            task_select + " AND dt.status = 'pending' AND dt.task_date < ? ORDER BY dt.task_date ASC LIMIT 6",
+            (org_id, today_iso),
+        ).fetchall()
+    ]
+    upcoming_rows = db.execute(
+        task_select + " AND dt.status != 'done' AND dt.task_date BETWEEN ? AND ? ORDER BY dt.task_date, best_time LIMIT 40",
+        (org_id, today_iso, week_end),
+    ).fetchall()
+    upcoming_by_day = {}
+    for row in upcoming_rows:
+        upcoming_by_day.setdefault(row["task_date"], []).append(dict(row))
+    upcoming_days = []
+    for offset in range(8):
+        day = today + timedelta(days=offset)
+        key = day.isoformat()
+        upcoming_days.append({
+            "date": key,
+            "label": "Today" if offset == 0 else day.strftime("%a %d %b"),
+            "tasks": upcoming_by_day.get(key, []),
+        })
+
+    recent_ideas = [
+        dict(r)
+        for r in db.execute(
+            """
+            SELECT id, title, pillar, status, source_date, created_at
+            FROM content_ideas WHERE org_id = ?
+            ORDER BY created_at DESC LIMIT 5
+            """,
+            (org_id,),
+        ).fetchall()
+    ]
+    recent_done = [
+        dict(r)
+        for r in db.execute(
+            task_select + " AND dt.status = 'done' ORDER BY dt.task_date DESC LIMIT 5",
+            (org_id,),
+        ).fetchall()
+    ]
+
+    hour = datetime.now().hour
+    greeting = "Good morning" if hour < 12 else ("Good afternoon" if hour < 18 else "Good evening")
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    return render_template(
+        "dashboard.html",
+        orgs=orgs,
+        current_org=org,
+        org_id=org_id,
+        greeting=greeting,
+        today=today,
+        total_tasks=total_tasks,
+        done_tasks=done_tasks,
+        pending_tasks=pending_tasks,
+        overdue_tasks=overdue_tasks,
+        today_total=today_total,
+        today_done=today_done,
+        today_pct=today_pct,
+        upcoming_7=upcoming_7,
+        ideas_total=ideas_total,
+        ideas_published=ideas_published,
+        matches_pending=matches_pending,
+        pct=pct,
+        today_tasks=today_tasks,
+        overdue_list=overdue_list,
+        upcoming_days=upcoming_days,
+        recent_ideas=recent_ideas,
+        recent_done=recent_done,
+    )
+
+
+@app.route("/org/<int:org_id>/agenda")
+def agenda(org_id):
+    db = get_db()
+    org = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    if not org:
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+    today = date.today()
+    start = today
+    end = today + timedelta(days=30)
+    rows = db.execute(
+        """
+        SELECT dt.id, dt.task_date, dt.status, dt.content, dt.link, dt.notes,
+               p.id AS platform_id, p.name, p.format, p.tier,
+               COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time
+        FROM daily_tasks dt
+        JOIN platforms p ON p.id = dt.platform_id
+        WHERE dt.org_id = ? AND dt.deleted = 0 AND dt.task_date BETWEEN ? AND ?
+        ORDER BY dt.task_date, best_time, p.tier
+        """,
+        (org_id, start.isoformat(), end.isoformat()),
+    ).fetchall()
+    groups = {}
+    for row in rows:
+        groups.setdefault(row["task_date"], []).append(dict(row))
+    days = []
+    for offset in range(31):
+        day = start + timedelta(days=offset)
+        key = day.isoformat()
+        if key in groups:
+            days.append({
+                "date": key,
+                "label": "Today" if offset == 0 else day.strftime("%A, %d %B"),
+                "tasks": groups[key],
+            })
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    return render_template(
+        "agenda.html",
+        orgs=orgs,
+        current_org=org,
+        org_id=org_id,
+        days=days,
+        range_start=start,
+        range_end=end,
+    )
+
+
+@app.route("/org/<int:org_id>/day")
+def day_view(org_id):
+    db = get_db()
+    org = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    if not org:
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+    try:
+        selected = parse_iso_date(request.args.get("date") or date.today().isoformat(), "date")
+    except ValueError:
+        selected = date.today()
+    ensure_tasks_for_date(org_id, selected.isoformat())
+    rows = db.execute(
+        """
+        SELECT dt.id, dt.task_date, dt.status, dt.content, dt.link, dt.notes,
+               p.id AS platform_id, p.name, p.format, p.tier,
+               COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time
+        FROM daily_tasks dt
+        JOIN platforms p ON p.id = dt.platform_id
+        WHERE dt.org_id = ? AND dt.deleted = 0 AND dt.task_date = ?
+        ORDER BY best_time, p.tier
+        """,
+        (org_id, selected.isoformat()),
+    ).fetchall()
+    tasks = [dict(r) for r in rows]
+    done = sum(1 for t in tasks if t["status"] == "done")
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    return render_template(
+        "day.html",
+        orgs=orgs,
+        current_org=org,
+        org_id=org_id,
+        selected=selected,
+        tasks=tasks,
+        done=done,
+        pct=int((done / len(tasks)) * 100) if tasks else 0,
+        prev_day=selected - timedelta(days=1),
+        next_day=selected + timedelta(days=1),
+        today=date.today(),
+    )
+
+
+@app.route("/org/<int:org_id>/monthly-calendar")
+@app.route("/org/<int:org_id>/monthly-calendar/<int:year>/<int:month>")
+def monthly_calendar(org_id, year=None, month=None):
+    db = get_db()
+    if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+    today = date.today()
+    year = year or today.year
+    month = month or today.month
+
+    first = date(year, month, 1)
+    if month == 12:
+        last = date(year + 1, 1, 1) - timedelta(days=1)
+        next_month = date(year + 1, 1, 1)
+    else:
+        last = date(year, month + 1, 1) - timedelta(days=1)
+        next_month = date(year, month + 1, 1)
+    prev_month = first - timedelta(days=1)
+
+    # ensure tasks exist for every day in month
+    d = first
+    while d <= last:
+        ensure_tasks_for_date(org_id, d.isoformat())
+        d += timedelta(days=1)
+
+    rows = db.execute(
+        """
+        SELECT dt.id, dt.task_date, dt.status, dt.content, dt.link, dt.notes,
+               p.id AS platform_id, p.name, p.format, p.best_time, p.tier, p.default_content
+        FROM daily_tasks dt
+        JOIN platforms p ON p.id = dt.platform_id
+        WHERE dt.org_id = ? AND dt.task_date BETWEEN ? AND ? AND dt.deleted = 0
+        ORDER BY dt.task_date, p.tier, p.best_time
+        """,
+        (org_id, first.isoformat(), last.isoformat()),
+    ).fetchall()
+
+    tasks_by_date = {}
+    for r in rows:
+        tasks_by_date.setdefault(r["task_date"], []).append(dict(r))
+
+    cal = monthcalendar(year, month)
+    weeks = []
+    for week in cal:
+        week_days = []
+        for day in week:
+            if day == 0:
+                week_days.append(None)
+            else:
+                dt = date(year, month, day)
+                day_tasks = tasks_by_date.get(dt.isoformat(), [])
+                total = len(day_tasks)
+                done = sum(1 for t in day_tasks if t["status"] == "done")
+                pct = int((done / total) * 100) if total else 0
+                week_days.append({
+                    "date": dt,
+                    "iso": dt.isoformat(),
+                    "tasks": day_tasks,
+                    "used_ids": [t["platform_id"] for t in day_tasks],
+                    "is_today": dt == today,
+                    "total": total,
+                    "done": done,
+                    "pct": pct,
+                })
+        weeks.append(week_days)
+
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    platforms = db.execute(
+        "SELECT * FROM platforms WHERE org_id = ? ORDER BY tier, name",
+        (org_id,),
+    ).fetchall()
+    return render_template(
+        "monthly_calendar.html",
+        year=year, month=month, month_name=month_name[month],
+        weeks=weeks, prev=prev_month, next=next_month, today=today,
+        orgs=orgs, current_org=current, org_id=org_id, platforms=platforms,
+    )
+
+
+@app.route("/org/<int:org_id>/calendar")
+def calendar(org_id):
+    db = get_db()
+    if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+    today = date.today()
+    start = today - timedelta(days=today.weekday())
+    days = []
+    for i in range(7):
+        d = start + timedelta(days=i)
+        ensure_tasks_for_date(org_id, d.isoformat())
+        day_tasks = (
+            db.execute(
+                """
+                SELECT dt.id, dt.status, dt.content, p.name, p.format, p.tier, p.default_content
+                FROM daily_tasks dt
+                JOIN platforms p ON p.id = dt.platform_id
+                WHERE dt.org_id = ? AND dt.task_date = ? AND dt.deleted = 0
+                ORDER BY p.best_time
+                """,
+                (org_id, d.isoformat()),
+            )
+            .fetchall()
+        )
+        days.append({"date": d.isoformat(), "label": d.strftime("%a %b %d"), "tasks": day_tasks})
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    return render_template("calendar.html", days=days, week_start=start.isoformat(),
+                           orgs=orgs, current_org=current, org_id=org_id)
+
+
+@app.route("/org/<int:org_id>/scheduler")
+def scheduler(org_id):
+    db = get_db()
+    if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+    try:
+        start_d = parse_iso_date(request.args.get("start") or date.today().isoformat(), "start")
+        end_d = parse_iso_date(
+            request.args.get("end") or (date.today() + timedelta(days=6)).isoformat(), "end"
+        )
+    except ValueError:
+        start_d = date.today()
+        end_d = start_d + timedelta(days=6)
+    if end_d < start_d:
+        start_d, end_d = end_d, start_d
+    # Guard against accidental multi-year ranges locking up the page.
+    if (end_d - start_d).days > 92:
+        end_d = start_d + timedelta(days=92)
+    start = start_d.isoformat()
+    end = end_d.isoformat()
+    dates = []
+    cur = start_d
+    while cur <= end_d:
+        ensure_tasks_for_date(org_id, cur.isoformat())
+        dates.append(cur.isoformat())
+        cur += timedelta(days=1)
+    platforms = db.execute(
+        "SELECT * FROM platforms WHERE org_id = ? AND active = 1 ORDER BY tier, name",
+        (org_id,),
+    ).fetchall()
+    tasks_by_date = {}
+    for d in dates:
+        rows = db.execute(
+            """
+            SELECT dt.id, dt.status, dt.content, dt.link, dt.notes, p.name, p.format, p.best_time, p.tier, p.default_content
+            FROM daily_tasks dt
+            JOIN platforms p ON p.id = dt.platform_id
+            WHERE dt.org_id = ? AND dt.task_date = ? AND dt.deleted = 0
+            ORDER BY p.tier, p.best_time
+            """,
+            (org_id, d),
+        ).fetchall()
+        tasks_by_date[d] = [dict(r) for r in rows]
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    return render_template("scheduler.html", dates=dates, platforms=platforms, tasks_by_date=tasks_by_date,
+                           start=start, end=end, orgs=orgs, current_org=current, org_id=org_id)
+
+
+@app.route("/org/<int:org_id>/platforms")
+def platforms(org_id):
+    db = get_db()
+    if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+    platforms = db.execute(
+        "SELECT * FROM platforms WHERE org_id = ? ORDER BY tier, name",
+        (org_id,),
+    ).fetchall()
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    return render_template("platforms.html", platforms=platforms, orgs=orgs,
+                           current_org=current, org_id=org_id)
+
+
+@app.route("/org/<int:org_id>/ideas")
+def ideas(org_id):
+    db = get_db()
+    if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+    ideas = db.execute(
+        "SELECT * FROM content_ideas WHERE org_id = ? ORDER BY created_at DESC",
+        (org_id,),
+    ).fetchall()
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    return render_template("ideas.html", ideas=ideas, orgs=orgs,
+                           current_org=current, org_id=org_id)
+
+
+@app.route("/org/<int:org_id>/metrics")
+def metrics(org_id):
+    db = get_db()
+    if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+    total_tasks = db.execute(
+        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND deleted = 0",
+        (org_id,),
+    ).fetchone()["c"]
+    done_tasks = db.execute(
+        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND status='done' AND deleted = 0",
+        (org_id,),
+    ).fetchone()["c"]
+    pending_tasks = db.execute(
+        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND status='pending' AND deleted = 0",
+        (org_id,),
+    ).fetchone()["c"]
+    skip_tasks = db.execute(
+        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND status='skip' AND deleted = 0",
+        (org_id,),
+    ).fetchone()["c"]
+    total_ideas = db.execute(
+        "SELECT COUNT(*) AS c FROM content_ideas WHERE org_id = ?",
+        (org_id,),
+    ).fetchone()["c"]
+    published_ideas = db.execute(
+        "SELECT COUNT(*) AS c FROM content_ideas WHERE org_id = ? AND status='published'",
+        (org_id,),
+    ).fetchone()["c"]
+    pct = int((done_tasks / total_tasks) * 100) if total_tasks else 0
+
+    today = date.today()
+    today_iso = today.isoformat()
+    week_end = (today + timedelta(days=7)).isoformat()
+    week_start = (today - timedelta(days=6)).isoformat()
+
+    overdue_pending = db.execute(
+        """
+        SELECT COUNT(*) AS c FROM daily_tasks
+        WHERE org_id = ? AND deleted = 0 AND status = 'pending' AND task_date < ?
+        """,
+        (org_id, today_iso),
+    ).fetchone()["c"]
+    upcoming_7 = db.execute(
+        """
+        SELECT COUNT(*) AS c FROM daily_tasks
+        WHERE org_id = ? AND deleted = 0 AND task_date BETWEEN ? AND ?
+        """,
+        (org_id, today_iso, week_end),
+    ).fetchone()["c"]
+    today_tasks = db.execute(
+        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND deleted = 0 AND task_date = ?",
+        (org_id, today_iso),
+    ).fetchone()["c"]
+    today_done = db.execute(
+        """
+        SELECT COUNT(*) AS c FROM daily_tasks
+        WHERE org_id = ? AND deleted = 0 AND task_date = ? AND status = 'done'
+        """,
+        (org_id, today_iso),
+    ).fetchone()["c"]
+
+    by_platform = [
+        dict(r)
+        for r in db.execute(
+            """
+            SELECT p.name,
+                   COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN dt.status = 'done' THEN 1 ELSE 0 END), 0) AS done
+            FROM daily_tasks dt
+            JOIN platforms p ON p.id = dt.platform_id
+            WHERE dt.org_id = ? AND dt.deleted = 0
+            GROUP BY p.id, p.name
+            ORDER BY total DESC, p.name
+            """,
+            (org_id,),
+        ).fetchall()
+    ]
+    for row in by_platform:
+        row["pct"] = int((row["done"] / row["total"]) * 100) if row["total"] else 0
+
+    by_status = [
+        dict(r)
+        for r in db.execute(
+            """
+            SELECT status, COUNT(*) AS total
+            FROM daily_tasks
+            WHERE org_id = ? AND deleted = 0
+            GROUP BY status
+            """,
+            (org_id,),
+        ).fetchall()
+    ]
+    ideas_by_status = [
+        dict(r)
+        for r in db.execute(
+            """
+            SELECT status, COUNT(*) AS total
+            FROM content_ideas
+            WHERE org_id = ?
+            GROUP BY status
+            ORDER BY total DESC
+            """,
+            (org_id,),
+        ).fetchall()
+    ]
+
+    last7_rows = {
+        r["task_date"]: dict(r)
+        for r in db.execute(
+            """
+            SELECT task_date,
+                   COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS done
+            FROM daily_tasks
+            WHERE org_id = ? AND deleted = 0 AND task_date BETWEEN ? AND ?
+            GROUP BY task_date
+            """,
+            (org_id, week_start, today_iso),
+        ).fetchall()
+    }
+    last7 = []
+    for offset in range(6, -1, -1):
+        day = today - timedelta(days=offset)
+        key = day.isoformat()
+        row = last7_rows.get(key, {"total": 0, "done": 0})
+        total = row["total"] or 0
+        done = row["done"] or 0
+        last7.append({
+            "date": key,
+            "label": day.strftime("%a"),
+            "total": total,
+            "done": done,
+            "pct": int((done / total) * 100) if total else 0,
+        })
+
+    upcoming_tasks = [
+        dict(r)
+        for r in db.execute(
+            """
+            SELECT dt.id, dt.task_date, dt.status,
+                   p.name AS platform,
+                   COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time
+            FROM daily_tasks dt
+            JOIN platforms p ON p.id = dt.platform_id
+            WHERE dt.org_id = ? AND dt.deleted = 0 AND dt.status != 'done'
+            ORDER BY dt.task_date ASC, best_time ASC
+            LIMIT 8
+            """,
+            (org_id,),
+        ).fetchall()
+    ]
+    recent_done = [
+        dict(r)
+        for r in db.execute(
+            """
+            SELECT dt.id, dt.task_date,
+                   p.name AS platform
+            FROM daily_tasks dt
+            JOIN platforms p ON p.id = dt.platform_id
+            WHERE dt.org_id = ? AND dt.deleted = 0 AND dt.status = 'done'
+            ORDER BY dt.task_date DESC
+            LIMIT 8
+            """,
+            (org_id,),
+        ).fetchall()
+    ]
+
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    return render_template(
+        "metrics.html",
+        total_tasks=total_tasks,
+        done_tasks=done_tasks,
+        pending_tasks=pending_tasks,
+        skip_tasks=skip_tasks,
+        total_ideas=total_ideas,
+        published_ideas=published_ideas,
+        pct=pct,
+        overdue_pending=overdue_pending,
+        upcoming_7=upcoming_7,
+        today_tasks=today_tasks,
+        today_done=today_done,
+        by_platform=by_platform,
+        by_status=by_status,
+        ideas_by_status=ideas_by_status,
+        last7=last7,
+        upcoming_tasks=upcoming_tasks,
+        recent_done=recent_done,
+        orgs=orgs,
+        current_org=current,
+        org_id=org_id,
+    )
+
+
+# ---------- API ----------
+
+@app.route("/api/orgs", methods=["GET"])
+def api_list_orgs():
+    db = get_db()
+    rows = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.route("/api/orgs", methods=["POST"])
+def api_create_org():
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    name = data.get("name", "").strip()
+    if not name:
+        return jsonify({"error": "name required"}), 400
+    if db.execute("SELECT id FROM organizations WHERE name = ?", (name,)).fetchone():
+        return jsonify({"error": "an organization with that name already exists"}), 409
+    slug = org_name_to_slug(name)
+    base = slug
+    i = 2
+    while db.execute("SELECT id FROM organizations WHERE slug = ?", (slug,)).fetchone():
+        slug = base + "-" + str(i)
+        i += 1
+    cur = db.execute("INSERT INTO organizations (name, slug) VALUES (?, ?)", (name, slug))
+    org_id = cur.lastrowid
+    seed_org(org_id, name)
+    db.commit()
+    return jsonify({"ok": True, "id": org_id, "name": name, "slug": slug})
+
+
+@app.route("/api/orgs/<int:org_id>", methods=["POST"])
+def api_update_org(org_id):
+    db = get_db()
+    if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
+        return jsonify({"error": "not found"}), 404
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "name required"}), 400
+    duplicate = db.execute(
+        "SELECT id FROM organizations WHERE name = ? AND id != ?", (name, org_id)
+    ).fetchone()
+    if duplicate:
+        return jsonify({"error": "an organization with that name already exists"}), 409
+    db.execute("UPDATE organizations SET name = ? WHERE id = ?", (name, org_id))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/orgs/<int:org_id>", methods=["DELETE"])
+def api_delete_org(org_id):
+    db = get_db()
+    if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
+        return jsonify({"error": "not found"}), 404
+    # Remove uploaded files for this org before dropping the rows.
+    doc_paths = [
+        r["file_path"]
+        for r in db.execute(
+            "SELECT file_path FROM company_documents WHERE org_id = ?", (org_id,)
+        ).fetchall()
+        if r["file_path"]
+    ]
+    org_tables = [
+        "content_generation_history",
+        "content_idea_usage",
+        "content_opportunities",
+        "organization_activity_matches",
+        "company_watch_topics",
+        "company_content_pillars",
+        "company_social_profiles",
+        "company_documents",
+        "company_context",
+        "company_activities",
+        "company_profiles",
+        "generation_settings",
+        "daily_tasks",
+        "content_ideas",
+        "weekly_plan",
+        "platforms",
+    ]
+    try:
+        for table in org_tables:
+            db.execute(f"DELETE FROM {table} WHERE org_id = ?", (org_id,))
+        db.execute("DELETE FROM organizations WHERE id = ?", (org_id,))
+        db.commit()
+    except sqlite3.DatabaseError as e:
+        db.rollback()
+        return jsonify({"error": f"could not delete organization: {e}"}), 500
+    for path in doc_paths:
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+    # reset session if deleted org was current
+    if session.get("org_id") == org_id:
+        session.pop("org_id", None)
+        row = db.execute("SELECT id FROM organizations ORDER BY id LIMIT 1").fetchone()
+        if row:
+            session["org_id"] = row["id"]
+    return jsonify({"ok": True})
+
+
+@app.route("/api/orgs/switch", methods=["POST"])
+def api_switch_org():
+    data = request.get_json(silent=True) or {}
+    org_id = data.get("org_id")
+    db = get_db()
+    if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
+        return jsonify({"error": "not found"}), 404
+    session["org_id"] = org_id
+    return jsonify({"ok": True, "org_id": org_id})
+
+
+@app.route("/api/toggle/<int:task_id>", methods=["POST"])
+def toggle_task(task_id):
+    db = get_db()
+    task = db.execute("SELECT status, org_id FROM daily_tasks WHERE id = ? AND deleted = 0", (task_id,)).fetchone()
+    if not task:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(task["org_id"])
+    if err:
+        return err
+    new_status = "done" if task["status"] != "done" else "pending"
+    db.execute("UPDATE daily_tasks SET status = ? WHERE id = ?", (new_status, task_id))
+    db.commit()
+    return jsonify({"status": new_status, "org_id": task["org_id"]})
+
+
+@app.route("/api/tasks", methods=["GET"])
+def api_tasks_for_date():
+    db = get_db()
+    org_id = session.get("org_id")
+    if not org_id:
+        return jsonify({"error": "no organization selected"}), 400
+    try:
+        task_date = parse_iso_date(request.args.get("date"), "date").isoformat()
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    rows = db.execute(
+        """
+        SELECT dt.id, p.name AS platform,
+               COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time
+        FROM daily_tasks dt
+        JOIN platforms p ON p.id = dt.platform_id
+        WHERE dt.org_id = ? AND dt.task_date = ? AND dt.deleted = 0
+        ORDER BY best_time
+        """,
+        (org_id, task_date),
+    ).fetchall()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.route("/api/tasks", methods=["POST"])
+def create_task():
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    org_id = session.get("org_id") or data.get("org_id")
+    platform_id = data.get("platform_id")
+    if not org_id or not platform_id:
+        return jsonify({"error": "org_id and platform_id required"}), 400
+    try:
+        task_date = parse_iso_date(data.get("task_date"), "task_date").isoformat()
+        platform_id = int(platform_id)
+    except (ValueError, TypeError):
+        return jsonify({"error": "task_date must be a valid YYYY-MM-DD date"}), 400
+    p = db.execute(
+        "SELECT * FROM platforms WHERE id = ? AND org_id = ?", (platform_id, org_id)
+    ).fetchone()
+    if not p:
+        return jsonify({"error": "platform not found"}), 404
+    exists = db.execute(
+        "SELECT id, deleted FROM daily_tasks WHERE org_id = ? AND task_date = ? AND platform_id = ?",
+        (org_id, task_date, platform_id),
+    ).fetchone()
+    if exists and exists["deleted"]:
+        # Un-delete the existing task instead of inserting new
+        content = p["default_content"] or ""
+        db.execute(
+            "UPDATE daily_tasks SET deleted = 0, status = 'pending', content = ? WHERE id = ?",
+            (content, exists["id"]),
+        )
+        db.commit()
+        return jsonify({"ok": True, "id": exists["id"]})
+    if exists:
+        return jsonify({"error": "task already exists", "id": exists["id"]}), 409
+    content = p["default_content"] or ""
+    cur = db.execute(
+        "INSERT INTO daily_tasks (org_id, task_date, platform_id, status, content) VALUES (?, ?, ?, 'pending', ?)",
+        (org_id, task_date, platform_id, content),
+    )
+    db.commit()
+    return jsonify({"ok": True, "id": cur.lastrowid})
+
+
+@app.route("/api/task/<int:task_id>", methods=["DELETE"])
+def delete_task(task_id):
+    db = get_db()
+    task = db.execute("SELECT org_id FROM daily_tasks WHERE id = ? AND deleted = 0", (task_id,)).fetchone()
+    if not task:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(task["org_id"])
+    if err:
+        return err
+    db.execute("UPDATE daily_tasks SET deleted = 1 WHERE id = ?", (task_id,))
+    db.commit()
+    return jsonify({"ok": True, "org_id": task["org_id"]})
+
+
+@app.route("/api/task/<int:task_id>", methods=["GET", "POST"])
+def update_task(task_id):
+    db = get_db()
+    if request.method == "GET":
+        r = db.execute(
+            """
+            SELECT dt.id, dt.org_id, dt.task_date, dt.status, dt.content, dt.link, dt.notes,
+                   p.id AS platform_id, p.name, p.format,
+                   COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time, p.tier
+            FROM daily_tasks dt
+            JOIN platforms p ON p.id = dt.platform_id
+            WHERE dt.id = ? AND dt.deleted = 0
+            """,
+            (task_id,),
+        ).fetchone()
+        if not r:
+            return jsonify({"error": "not found"}), 404
+        err = require_org_access(r["org_id"])
+        if err:
+            return err
+        payload = dict(r)
+        payload.pop("org_id", None)
+        return jsonify(payload)
+    data = request.get_json(silent=True) or {}
+    exists = db.execute(
+        "SELECT id, org_id, task_date FROM daily_tasks WHERE id = ? AND deleted = 0", (task_id,)
+    ).fetchone()
+    if not exists:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(exists["org_id"])
+    if err:
+        return err
+    if "status" in data and data["status"] not in ("pending", "done", "skip"):
+        return jsonify({"error": "invalid status"}), 400
+    if "best_time" in data:
+        value = (data.get("best_time") or "").strip()
+        if value:
+            if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", value):
+                return jsonify({"error": "best_time must be a valid HH:MM time"}), 400
+            conflict = db.execute(
+                """
+                SELECT dt.id, p.name
+                FROM daily_tasks dt
+                JOIN platforms p ON p.id = dt.platform_id
+                WHERE dt.org_id = ? AND dt.task_date = ? AND dt.deleted = 0 AND dt.id != ?
+                  AND COALESCE(NULLIF(dt.best_time, ''), p.best_time) = ?
+                LIMIT 1
+                """,
+                (exists["org_id"], exists["task_date"], task_id, value),
+            ).fetchone()
+            if conflict:
+                return jsonify({
+                    "error": f"that time is already used by {conflict['name']} on this day",
+                }), 409
+        data["best_time"] = value
+    fields = []
+    vals = []
+    for f in ("status", "content", "link", "notes", "best_time"):
+        if f in data:
+            fields.append(f + " = ?")
+            vals.append(data[f])
+    if not fields:
+        return jsonify({"error": "no fields"}), 400
+    vals.append(task_id)
+    db.execute(f"UPDATE daily_tasks SET {', '.join(fields)} WHERE id = ?", vals)
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/ideas", methods=["POST"])
+def add_idea():
+    db = get_db()
+    org_id = get_current_org_id()
+    data = request.get_json(silent=True) or {}
+    title = data.get("title", "").strip()
+    pillar = data.get("pillar", "")
+    if not title:
+        return jsonify({"error": "title required"}), 400
+    db.execute(
+        "INSERT INTO content_ideas (org_id, title, pillar, status, source_date) VALUES (?, ?, ?, 'idea', ?)",
+        (org_id, title, pillar, date.today().isoformat()),
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/ideas/<int:idea_id>", methods=["POST"])
+def update_idea(idea_id):
+    db = get_db()
+    owner = db.execute("SELECT org_id FROM content_ideas WHERE id = ?", (idea_id,)).fetchone()
+    if not owner:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(owner["org_id"])
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    if "status" in data and data["status"] not in (
+        "idea", "in-progress", "published", "archived", "approved"
+    ):
+        return jsonify({"error": "invalid status"}), 400
+    fields = []
+    vals = []
+    for f in ("status", "notes", "published_date"):
+        if f in data:
+            fields.append(f + " = ?")
+            vals.append(data[f])
+    if not fields:
+        return jsonify({"error": "no fields"}), 400
+    vals.append(idea_id)
+    db.execute(f"UPDATE content_ideas SET {', '.join(fields)} WHERE id = ?", vals)
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/platforms/<int:pid>/toggle", methods=["POST"])
+def toggle_platform(pid):
+    db = get_db()
+    p = db.execute("SELECT active, org_id FROM platforms WHERE id = ?", (pid,)).fetchone()
+    if not p:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(p["org_id"])
+    if err:
+        return err
+    new_active = 0 if p["active"] else 1
+    db.execute("UPDATE platforms SET active = ? WHERE id = ?", (new_active, pid))
+    db.commit()
+    return jsonify({"active": new_active, "org_id": p["org_id"]})
+
+
+@app.route("/api/platforms/<int:pid>/template", methods=["POST"])
+def update_template(pid):
+    db = get_db()
+    owner = db.execute("SELECT org_id FROM platforms WHERE id = ?", (pid,)).fetchone()
+    if not owner:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(owner["org_id"])
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    content = data.get("default_content", "")
+    db.execute("UPDATE platforms SET default_content = ? WHERE id = ?", (content, pid))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/orgs/<int:org_id>/platforms", methods=["GET"])
+def api_list_org_platforms(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    rows = db.execute(
+        "SELECT * FROM platforms WHERE org_id = ? ORDER BY tier, name",
+        (org_id,),
+    ).fetchall()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.route("/api/generate-week", methods=["POST"])
+def generate_week():
+    org_id = get_current_org_id()
+    data = request.get_json(silent=True) or {}
+    try:
+        start = parse_iso_date(data.get("start") or date.today().isoformat(), "start").isoformat()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    cur = date.fromisoformat(start)
+    for _ in range(7):
+        ensure_tasks_for_date(org_id, cur.isoformat())
+        cur += timedelta(days=1)
+    db = get_db()
+    end_date = (cur - timedelta(days=1)).isoformat()
+    count = db.execute(
+        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND task_date BETWEEN ? AND ? AND deleted = 0",
+        (org_id, start, end_date),
+    ).fetchone()["c"]
+    return jsonify({"ok": True, "start": start, "tasks": count})
+
+
+@app.route("/api/weekly-plan", methods=["GET"])
+def get_weekly_plan():
+    org_id = get_current_org_id()
+    db = get_db()
+    rows = db.execute(
+        "SELECT * FROM weekly_plan WHERE org_id = ? ORDER BY id",
+        (org_id,),
+    ).fetchall()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.route("/api/weekly-plan/<int:pid>", methods=["POST"])
+def update_weekly_plan(pid):
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    fields = []
+    vals = []
+    for f in ("core_idea", "tier1_outputs", "tier2_outputs", "status", "notes"):
+        if f in data:
+            fields.append(f + " = ?")
+            vals.append(data[f])
+    if not fields:
+        return jsonify({"error": "no fields"}), 400
+    vals.append(pid)
+    db.execute(f"UPDATE weekly_plan SET {', '.join(fields)} WHERE id = ?", vals)
+    db.commit()
+    return jsonify({"ok": True})
+
+
+# ============================================================
+# Phase 2: Company Knowledge Base APIs
+# ============================================================
+
+def _org_exists(org_id):
+    return get_db().execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone() is not None
+
+
+def _org_or_404(org_id):
+    """Validate that the org exists and is the currently selected org."""
+    if not _org_exists(org_id):
+        return jsonify({"error": "organization not found"}), 404
+    return require_org_access(org_id)
+
+
+# ---------- Company Profile ----------
+@app.route("/api/orgs/<int:org_id>/profile", methods=["GET"])
+def api_get_profile(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    row = db.execute("SELECT * FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
+    if not row:
+        return jsonify({"ok": True, "profile": None})
+    return jsonify({"ok": True, "profile": dict(row)})
+
+
+@app.route("/api/orgs/<int:org_id>/profile", methods=["POST"])
+def api_save_profile(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    fields = [
+        "company_name", "company_description", "industry", "sub_industry", "country", "city",
+        "website", "products", "services", "target_audience", "customer_demographics",
+        "unique_selling_points", "brand_positioning", "brand_voice", "communication_style",
+        "marketing_objectives", "business_objectives", "competitors", "industry_keywords",
+        "keywords_to_avoid", "preferred_language", "notes",
+    ]
+    updates = {f: data.get(f, "") for f in fields}
+    updates["updated_at"] = datetime.utcnow().isoformat()
+    existing = db.execute("SELECT id FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
+    if existing:
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        vals = list(updates.values()) + [org_id]
+        db.execute(f"UPDATE company_profiles SET {set_clause} WHERE org_id = ?", vals)
+    else:
+        cols = ", ".join(updates.keys()) + ", org_id"
+        placeholders = ", ".join(["?"] * (len(updates) + 1))
+        vals = list(updates.values()) + [org_id]
+        db.execute(f"INSERT INTO company_profiles ({cols}) VALUES ({placeholders})", vals)
+    db.commit()
+    return jsonify({"ok": True})
+
+
+# ---------- Company Context ----------
+@app.route("/api/orgs/<int:org_id>/context", methods=["GET"])
+def api_list_context(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    rows = db.execute(
+        "SELECT * FROM company_context WHERE org_id = ? ORDER BY created_at DESC",
+        (org_id,),
+    ).fetchall()
+    return jsonify({"ok": True, "context": [dict(r) for r in rows]})
+
+
+@app.route("/api/orgs/<int:org_id>/context", methods=["POST"])
+def api_create_context(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    title = (data.get("title") or "").strip()
+    if not title:
+        return jsonify({"error": "title required"}), 400
+    now = datetime.utcnow().isoformat()
+    db.execute(
+        """
+        INSERT INTO company_context
+        (org_id, title, description, category, start_date, end_date, status, priority, source, notes, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            org_id, title, data.get("description", ""), data.get("category", ""),
+            data.get("start_date", ""), data.get("end_date", ""), data.get("status", "active"),
+            data.get("priority", "medium"), data.get("source", ""), data.get("notes", ""),
+            now, now,
+        ),
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/context/<int:context_id>", methods=["PUT"])
+def api_update_context(context_id):
+    db = get_db()
+    row = db.execute("SELECT org_id FROM company_context WHERE id = ?", (context_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    fields = [
+        "title", "description", "category", "start_date", "end_date", "status",
+        "priority", "source", "notes",
+    ]
+    updates = {f: data[f] for f in fields if f in data}
+    if not updates:
+        return jsonify({"error": "no fields"}), 400
+    updates["updated_at"] = datetime.utcnow().isoformat()
+    set_clause = ", ".join(f"{k} = ?" for k in updates)
+    vals = list(updates.values()) + [context_id]
+    db.execute(f"UPDATE company_context SET {set_clause} WHERE id = ?", vals)
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/context/<int:context_id>", methods=["DELETE"])
+def api_delete_context(context_id):
+    db = get_db()
+    row = db.execute("SELECT org_id FROM company_context WHERE id = ?", (context_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    db.execute("DELETE FROM company_context WHERE id = ?", (context_id,))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+# ---------- Company Activities ----------
+@app.route("/api/orgs/<int:org_id>/activities", methods=["GET"])
+def api_list_activities(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    rows = db.execute(
+        "SELECT * FROM company_activities WHERE org_id = ? ORDER BY created_at DESC",
+        (org_id,),
+    ).fetchall()
+    return jsonify({"ok": True, "activities": [dict(r) for r in rows]})
+
+
+@app.route("/api/orgs/<int:org_id>/activities", methods=["POST"])
+def api_create_activity(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    title = (data.get("title") or "").strip()
+    if not title:
+        return jsonify({"error": "title required"}), 400
+    now = datetime.utcnow().isoformat()
+    db.execute(
+        """
+        INSERT INTO company_activities
+        (org_id, title, description, activity_type, start_date, end_date, priority, status,
+         source, verification_status, content_relevance, shareable, requires_approval, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            org_id, title, data.get("description", ""), data.get("activity_type", ""),
+            data.get("start_date", ""), data.get("end_date", ""), data.get("priority", "medium"),
+            data.get("status", "upcoming"), data.get("source", ""), data.get("verification_status", "unverified"),
+            data.get("content_relevance", ""), 1 if data.get("shareable") else 0,
+            1 if data.get("requires_approval") else 0, now, now,
+        ),
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/activities/<int:activity_id>", methods=["PUT"])
+def api_update_activity(activity_id):
+    db = get_db()
+    row = db.execute("SELECT org_id FROM company_activities WHERE id = ?", (activity_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    fields = [
+        "title", "description", "activity_type", "start_date", "end_date", "priority", "status",
+        "source", "verification_status", "content_relevance",
+    ]
+    updates = {f: data[f] for f in fields if f in data}
+    if "shareable" in data:
+        updates["shareable"] = 1 if data["shareable"] else 0
+    if "requires_approval" in data:
+        updates["requires_approval"] = 1 if data["requires_approval"] else 0
+    if not updates:
+        return jsonify({"error": "no fields"}), 400
+    updates["updated_at"] = datetime.utcnow().isoformat()
+    set_clause = ", ".join(f"{k} = ?" for k in updates)
+    vals = list(updates.values()) + [activity_id]
+    db.execute(f"UPDATE company_activities SET {set_clause} WHERE id = ?", vals)
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/activities/<int:activity_id>", methods=["DELETE"])
+def api_delete_activity(activity_id):
+    db = get_db()
+    row = db.execute("SELECT org_id FROM company_activities WHERE id = ?", (activity_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    db.execute("DELETE FROM company_activities WHERE id = ?", (activity_id,))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+# ---------- Social Profiles ----------
+@app.route("/api/orgs/<int:org_id>/social-profiles", methods=["GET"])
+def api_list_social_profiles(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    rows = db.execute(
+        "SELECT * FROM company_social_profiles WHERE org_id = ? ORDER BY platform",
+        (org_id,),
+    ).fetchall()
+    return jsonify({"ok": True, "social_profiles": [dict(r) for r in rows]})
+
+
+@app.route("/api/orgs/<int:org_id>/social-profiles", methods=["POST"])
+def api_create_social_profile(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    platform = (data.get("platform") or "").strip()
+    url = (data.get("url") or "").strip()
+    if not platform or not url:
+        return jsonify({"error": "platform and url required"}), 400
+    db.execute(
+        """
+        INSERT INTO company_social_profiles
+        (org_id, platform, url, verification_status, created_at, updated_at)
+        VALUES (?, ?, ?, 'unchecked', ?, ?)
+        """,
+        (org_id, platform, url, datetime.utcnow().isoformat(), datetime.utcnow().isoformat()),
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/social-profiles/<int:profile_id>", methods=["PUT"])
+def api_update_social_profile(profile_id):
+    db = get_db()
+    row = db.execute("SELECT org_id, url FROM company_social_profiles WHERE id = ?", (profile_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    platform = (data.get("platform") or "").strip()
+    url = (data.get("url") or "").strip()
+    if not platform or not url:
+        return jsonify({"error": "platform and url required"}), 400
+    reset_verification = 1 if url != (row["url"] or "") else 0
+    db.execute(
+        """
+        UPDATE company_social_profiles
+        SET platform = ?, url = ?, updated_at = ?,
+            verification_status = CASE WHEN ? THEN 'unchecked' ELSE verification_status END
+        WHERE id = ?
+        """,
+        (platform, url, datetime.utcnow().isoformat(), reset_verification, profile_id),
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/social-profiles/<int:profile_id>/check", methods=["POST"])
+def api_check_social_profile(profile_id):
+    db = get_db()
+    row = db.execute("SELECT org_id, platform, url FROM company_social_profiles WHERE id = ?", (profile_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    url = row["url"]
+    # SSRF protection: block localhost, private networks, and DNS-resolved internal IPs.
+    blocked, reason = is_private_url(url)
+    if blocked:
+        now = datetime.utcnow().isoformat()
+        db.execute(
+            "UPDATE company_social_profiles SET verification_status = 'blocked', retrieval_error = ?, last_checked = ?, updated_at = ? WHERE id = ?",
+            (reason, now, now, profile_id),
+        )
+        db.commit()
+        return jsonify({"ok": True, "verification_status": "blocked", "error": reason})
+    try:
+        import requests
+        try:
+            # Redirects are followed only when each target passes SSRF checks.
+            resp = safe_http_get(url, timeout=8)
+            status = resp.status_code
+            title = ""
+            desc = ""
+            content = ""
+            try:
+                from bs4 import BeautifulSoup
+                soup = BeautifulSoup(resp.text, "html.parser")
+                if soup.title and soup.title.string:
+                    title = soup.title.string.strip()
+                mdesc = soup.find("meta", attrs={"name": "description"})
+                if mdesc and mdesc.get("content"):
+                    desc = mdesc.get("content").strip()
+                text = soup.get_text(" ", strip=True)
+                content = text[:2000]
+            except Exception:
+                pass
+            db.execute(
+                """
+                UPDATE company_social_profiles
+                SET last_checked = ?, http_status = ?, verification_status = 'inspectable',
+                    retrieved_title = ?, retrieved_description = ?, retrieved_content = ?,
+                    last_successful_retrieval = ?, retrieval_error = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    datetime.utcnow().isoformat(), status, title, desc, content,
+                    datetime.utcnow().isoformat(), datetime.utcnow().isoformat(), profile_id,
+                ),
+            )
+            db.commit()
+            return jsonify({"ok": True, "http_status": status, "title": title, "description": desc})
+        except requests.RequestException as e:
+            db.execute(
+                "UPDATE company_social_profiles SET last_checked = ?, verification_status = 'error', retrieval_error = ?, updated_at = ? WHERE id = ?",
+                (datetime.utcnow().isoformat(), str(e)[:500], datetime.utcnow().isoformat(), profile_id),
+            )
+            db.commit()
+            return jsonify({"ok": True, "verification_status": "error", "error": str(e)[:200]})
+    except ImportError:
+        return jsonify({"error": "requests library unavailable"}), 500
+
+
+@app.route("/api/social-profiles/<int:profile_id>", methods=["DELETE"])
+def api_delete_social_profile(profile_id):
+    db = get_db()
+    row = db.execute("SELECT org_id FROM company_social_profiles WHERE id = ?", (profile_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    db.execute("DELETE FROM company_social_profiles WHERE id = ?", (profile_id,))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+# ---------- Documents ----------
+@app.route("/api/orgs/<int:org_id>/documents", methods=["GET"])
+def api_list_documents(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    rows = db.execute(
+        "SELECT id, filename, original_filename, file_type, file_size, extraction_status, created_at FROM company_documents WHERE org_id = ? ORDER BY created_at DESC",
+        (org_id,),
+    ).fetchall()
+    return jsonify({"ok": True, "documents": [dict(r) for r in rows]})
+
+
+@app.route("/api/orgs/<int:org_id>/documents", methods=["POST"])
+def api_upload_document(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    if "file" not in request.files:
+        return jsonify({"error": "no file provided"}), 400
+    file = request.files["file"]
+    if file.filename == "":
+        return jsonify({"error": "no file selected"}), 400
+    if not allowed_file(file.filename):
+        return jsonify({"error": "file type not allowed"}), 400
+    filename = secure_filename(file.filename)
+    file_type = filename.rsplit(".", 1)[1].lower()
+    safe_name = f"{org_id}_{datetime.utcnow().strftime('%Y%m%d%H%M%S')}_{filename}"
+    file_path = os.path.join(app.config["UPLOAD_FOLDER"], safe_name)
+    file.save(file_path)
+    file_size = os.path.getsize(file_path)
+    db = get_db()
+    now = datetime.utcnow().isoformat()
+    cur = db.execute(
+        """
+        INSERT INTO company_documents
+        (org_id, filename, original_filename, file_path, file_type, file_size, extraction_status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+        """,
+        (org_id, safe_name, file.filename, file_path, file_type, file_size, now, now),
+    )
+    doc_id = cur.lastrowid
+    # Extract text
+    text, error = extract_document_text(file_path, file_type)
+    if error:
+        db.execute(
+            "UPDATE company_documents SET extraction_status = 'error', extraction_error = ?, updated_at = ? WHERE id = ?",
+            (error[:500], now, doc_id),
+        )
+    else:
+        db.execute(
+            "UPDATE company_documents SET extracted_text = ?, extraction_status = 'done', updated_at = ? WHERE id = ?",
+            (text, now, doc_id),
+        )
+    db.commit()
+    return jsonify({"ok": True, "id": doc_id, "extraction_status": "done" if not error else "error", "error": error})
+
+
+@app.route("/api/documents/<int:doc_id>/process", methods=["POST"])
+def api_reprocess_document(doc_id):
+    db = get_db()
+    row = db.execute("SELECT org_id, file_path, file_type FROM company_documents WHERE id = ?", (doc_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    text, error = extract_document_text(row["file_path"], row["file_type"])
+    now = datetime.utcnow().isoformat()
+    if error:
+        db.execute(
+            "UPDATE company_documents SET extraction_status = 'error', extraction_error = ?, updated_at = ? WHERE id = ?",
+            (error[:500], now, doc_id),
+        )
+    else:
+        db.execute(
+            "UPDATE company_documents SET extracted_text = ?, extraction_status = 'done', updated_at = ? WHERE id = ?",
+            (text, now, doc_id),
+        )
+    db.commit()
+    return jsonify({"ok": True, "extraction_status": "done" if not error else "error", "error": error})
+
+
+@app.route("/api/documents/<int:doc_id>", methods=["GET"])
+def api_get_document(doc_id):
+    db = get_db()
+    row = db.execute(
+        """
+        SELECT id, org_id, filename, original_filename, file_type, file_size,
+               extracted_text, extraction_status, extraction_error, created_at, updated_at
+        FROM company_documents WHERE id = ?
+        """,
+        (doc_id,),
+    ).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    payload = dict(row)
+    payload.pop("org_id", None)
+    return jsonify({"ok": True, "document": payload})
+
+
+@app.route("/api/documents/<int:doc_id>", methods=["DELETE"])
+def api_delete_document(doc_id):
+    db = get_db()
+    row = db.execute("SELECT org_id, file_path FROM company_documents WHERE id = ?", (doc_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    try:
+        if os.path.exists(row["file_path"]):
+            os.remove(row["file_path"])
+    except OSError:
+        pass
+    db.execute("DELETE FROM company_documents WHERE id = ?", (doc_id,))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+# ---------- Content Pillars ----------
+@app.route("/api/orgs/<int:org_id>/pillars", methods=["GET"])
+def api_list_pillars(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    rows = db.execute(
+        "SELECT * FROM company_content_pillars WHERE org_id = ? ORDER BY pillar_type DESC, sort_order ASC, name",
+        (org_id,),
+    ).fetchall()
+    return jsonify({"ok": True, "pillars": [dict(r) for r in rows]})
+
+
+@app.route("/api/orgs/<int:org_id>/pillars", methods=["POST"])
+def api_create_pillar(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "name required"}), 400
+    db.execute(
+        """
+        INSERT INTO company_content_pillars
+        (org_id, name, description, pillar_type, active, sort_order, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            org_id, name, data.get("description", ""), data.get("pillar_type", "primary"),
+            0 if data.get("active") is False else 1,
+            data.get("sort_order", 0),
+            datetime.utcnow().isoformat(), datetime.utcnow().isoformat(),
+        ),
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/pillars/<int:pillar_id>", methods=["PUT"])
+def api_update_pillar(pillar_id):
+    db = get_db()
+    row = db.execute("SELECT org_id FROM company_content_pillars WHERE id = ?", (pillar_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    fields = ["name", "description", "pillar_type", "sort_order"]
+    updates = {f: data[f] for f in fields if f in data}
+    if "active" in data:
+        updates["active"] = 1 if data["active"] else 0
+    if not updates:
+        return jsonify({"error": "no fields"}), 400
+    updates["updated_at"] = datetime.utcnow().isoformat()
+    set_clause = ", ".join(f"{k} = ?" for k in updates)
+    vals = list(updates.values()) + [pillar_id]
+    db.execute(f"UPDATE company_content_pillars SET {set_clause} WHERE id = ?", vals)
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/pillars/<int:pillar_id>", methods=["DELETE"])
+def api_delete_pillar(pillar_id):
+    db = get_db()
+    row = db.execute("SELECT org_id FROM company_content_pillars WHERE id = ?", (pillar_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    db.execute("DELETE FROM company_content_pillars WHERE id = ?", (pillar_id,))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+# ---------- Watch Topics ----------
+@app.route("/api/orgs/<int:org_id>/watch-topics", methods=["GET"])
+def api_list_watch_topics(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    rows = db.execute(
+        "SELECT * FROM company_watch_topics WHERE org_id = ? ORDER BY created_at DESC",
+        (org_id,),
+    ).fetchall()
+    return jsonify({"ok": True, "watch_topics": [dict(r) for r in rows]})
+
+
+@app.route("/api/orgs/<int:org_id>/watch-topics", methods=["POST"])
+def api_create_watch_topic(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    topic = (data.get("topic") or "").strip()
+    if not topic:
+        return jsonify({"error": "topic required"}), 400
+    db.execute(
+        """
+        INSERT INTO company_watch_topics
+        (org_id, topic, category, keywords, excluded_keywords, geographic_scope, priority, active, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            org_id, topic, data.get("category", ""), data.get("keywords", ""),
+            data.get("excluded_keywords", ""), data.get("geographic_scope", "global"),
+            data.get("priority", "medium"), 0 if data.get("active") is False else 1,
+            datetime.utcnow().isoformat(), datetime.utcnow().isoformat(),
+        ),
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/watch-topics/<int:topic_id>", methods=["PUT"])
+def api_update_watch_topic(topic_id):
+    db = get_db()
+    row = db.execute("SELECT org_id FROM company_watch_topics WHERE id = ?", (topic_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    fields = ["topic", "category", "keywords", "excluded_keywords", "geographic_scope", "priority"]
+    updates = {f: data[f] for f in fields if f in data}
+    if "active" in data:
+        updates["active"] = 1 if data["active"] else 0
+    if not updates:
+        return jsonify({"error": "no fields"}), 400
+    updates["updated_at"] = datetime.utcnow().isoformat()
+    set_clause = ", ".join(f"{k} = ?" for k in updates)
+    vals = list(updates.values()) + [topic_id]
+    db.execute(f"UPDATE company_watch_topics SET {set_clause} WHERE id = ?", vals)
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/watch-topics/<int:topic_id>", methods=["DELETE"])
+def api_delete_watch_topic(topic_id):
+    db = get_db()
+    row = db.execute("SELECT org_id FROM company_watch_topics WHERE id = ?", (topic_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    db.execute("DELETE FROM company_watch_topics WHERE id = ?", (topic_id,))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+# ---------- Generation Settings ----------
+@app.route("/api/orgs/<int:org_id>/generation-settings", methods=["GET"])
+def api_get_generation_settings(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    row = db.execute("SELECT * FROM generation_settings WHERE org_id = ?", (org_id,)).fetchone()
+    if not row:
+        return jsonify({"ok": True, "settings": {
+            "generation_preference": "balanced",
+            "prioritize_global": 1,
+            "auto_generate": 0,
+            "max_generations_per_day": 10,
+        }})
+    return jsonify({"ok": True, "settings": dict(row)})
+
+
+@app.route("/api/orgs/<int:org_id>/generation-settings", methods=["POST"])
+def api_save_generation_settings(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    updates = {}
+    for f in ("generation_preference", "prioritize_global", "auto_generate", "max_generations_per_day"):
+        if f in data:
+            updates[f] = data[f]
+    if not updates:
+        return jsonify({"error": "no fields"}), 400
+    updates["updated_at"] = datetime.utcnow().isoformat()
+    existing = db.execute("SELECT id FROM generation_settings WHERE org_id = ?", (org_id,)).fetchone()
+    if existing:
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        vals = list(updates.values()) + [org_id]
+        db.execute(f"UPDATE generation_settings SET {set_clause} WHERE org_id = ?", vals)
+    else:
+        cols = ", ".join(updates.keys()) + ", org_id"
+        placeholders = ", ".join(["?"] * (len(updates) + 1))
+        vals = list(updates.values()) + [org_id]
+        db.execute(f"INSERT INTO generation_settings ({cols}) VALUES ({placeholders})", vals)
+    db.commit()
+    return jsonify({"ok": True})
+
+
+# ============================================================
+# Phase 3: Global Intelligence Collection
+# ============================================================
+
+def compute_content_hash(title, source_url):
+    base = ((title or "").strip().lower() + "|" + (source_url or "").strip()).encode("utf-8")
+    return hashlib.sha256(base).hexdigest()
+
+
+def _is_disallowed_ip(ip):
+    return not ip.is_global
+
+
+def is_private_url(url):
+    """Reject non-public targets to prevent SSRF, including DNS-resolved IPs."""
+    try:
+        from urllib.parse import urlparse
+        parsed = urlparse((url or "").strip())
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        if scheme not in ("http", "https"):
+            return True, "non-http scheme"
+        if not host:
+            return True, "missing host"
+        if host == "localhost" or host.endswith(".localhost"):
+            return True, "localhost blocked"
+        try:
+            if _is_disallowed_ip(ipaddress.ip_address(host)):
+                return True, "private network blocked"
+            return False, ""
+        except ValueError:
+            pass
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except (socket.gaierror, OSError):
+            return True, "host could not be resolved"
+        for info in infos:
+            try:
+                ip = ipaddress.ip_address(info[4][0])
+            except ValueError:
+                continue
+            if _is_disallowed_ip(ip):
+                return True, "private network blocked"
+        return False, ""
+    except Exception:
+        return True, "invalid url"
+
+
+def safe_http_get(url, timeout=10, max_redirects=3, headers=None):
+    """GET a public URL, validating every redirect target against SSRF rules."""
+    import requests
+    from urllib.parse import urljoin
+
+    headers = headers or {"User-Agent": "ContentCalendar/1.0"}
+    current = url
+    for _ in range(max_redirects + 1):
+        blocked, reason = is_private_url(current)
+        if blocked:
+            raise ValueError(reason)
+        resp = requests.get(current, timeout=timeout, headers=headers, allow_redirects=False)
+        if resp.is_redirect:
+            location = resp.headers.get("Location")
+            if not location:
+                return resp
+            current = urljoin(current, location)
+            continue
+        return resp
+    raise ValueError("too many redirects")
+
+
+def _seed_default_sources():
+    db = get_db()
+    count = db.execute("SELECT COUNT(*) AS c FROM activity_sources").fetchone()["c"]
+    if count > 0:
+        return
+    default_sources = [
+        ("GDELT World News", "gdelt", "https://api.gdeltproject.org/api/v2/doc/doc?query=%22artificial+intelligence%22&mode=artlist&format=json&maxrecords=25"),
+        ("TechCrunch RSS", "rss", "https://techcrunch.com/feed/"),
+        ("The Verge RSS", "rss", "https://www.theverge.com/rss/index.xml"),
+        ("Ars Technica RSS", "rss", "https://feeds.arstechnica.com/arstechnica/index"),
+        ("Reuters Technology RSS", "rss", "https://www.reuters.com/podcasts/technology/"),
+        ("MIT Technology Review RSS", "rss", "https://www.technologyreview.com/feed/"),
+    ]
+    now = datetime.utcnow().isoformat()
+    for name, stype, url in default_sources:
+        db.execute(
+            "INSERT INTO activity_sources (name, source_type, url, active, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)",
+            (name, stype, url, now, now),
+        )
+    db.commit()
+
+
+@app.route("/api/intelligence/sources", methods=["GET"])
+def api_list_sources():
+    db = get_db()
+    rows = db.execute("SELECT * FROM activity_sources ORDER BY name").fetchall()
+    return jsonify({"ok": True, "sources": [dict(r) for r in rows]})
+
+
+@app.route("/api/intelligence/sources", methods=["POST"])
+def api_create_source():
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    source_type = (data.get("source_type") or "").strip()
+    url = (data.get("url") or "").strip()
+    if not name or not source_type:
+        return jsonify({"error": "name and source_type required"}), 400
+    if source_type not in ("rss", "gdelt", "website", "manual"):
+        return jsonify({"error": "invalid source_type"}), 400
+    if url:
+        blocked, reason = is_private_url(url)
+        if blocked:
+            return jsonify({"error": reason}), 400
+    now = datetime.utcnow().isoformat()
+    db.execute(
+        "INSERT INTO activity_sources (name, source_type, url, active, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)",
+        (name, source_type, url, now, now),
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/intelligence/sources/<int:source_id>", methods=["PUT"])
+def api_update_source(source_id):
+    db = get_db()
+    row = db.execute("SELECT id FROM activity_sources WHERE id = ?", (source_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    data = request.get_json(silent=True) or {}
+    fields = ["name", "source_type", "url", "active"]
+    updates = {}
+    for f in fields:
+        if f in data:
+            if f == "active":
+                updates[f] = 1 if data[f] else 0
+            else:
+                updates[f] = data[f]
+    if "url" in updates:
+        blocked, reason = is_private_url(updates["url"] or "")
+        if blocked:
+            return jsonify({"error": reason}), 400
+    if not updates:
+        return jsonify({"error": "no fields"}), 400
+    updates["updated_at"] = datetime.utcnow().isoformat()
+    set_clause = ", ".join(f"{k} = ?" for k in updates)
+    vals = list(updates.values()) + [source_id]
+    db.execute(f"UPDATE activity_sources SET {set_clause} WHERE id = ?", vals)
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/intelligence/sources/<int:source_id>", methods=["DELETE"])
+def api_delete_source(source_id):
+    db = get_db()
+    row = db.execute("SELECT id FROM activity_sources WHERE id = ?", (source_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    db.execute("DELETE FROM activity_sources WHERE id = ?", (source_id,))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+def _xml_local(tag):
+    return (tag or "").rsplit("}", 1)[-1].lower()
+
+
+def _xml_node_text(node, names):
+    for child in list(node):
+        if _xml_local(child.tag) in names:
+            text = "".join(child.itertext()).strip()
+            if text:
+                return text
+    return ""
+
+
+def _collect_rss(source):
+    """Collect articles from RSS or Atom feeds. Returns list of item dicts."""
+    url = source["url"]
+    items = []
+    try:
+        resp = safe_http_get(url, timeout=12)
+        resp.raise_for_status()
+        from xml.etree import ElementTree as ET
+        root = ET.fromstring(resp.content)
+        # Support both RSS <item> and Atom <entry> documents.
+        nodes = [n for n in root.iter() if _xml_local(n.tag) in ("item", "entry")]
+        for item in nodes[:40]:
+            title = _xml_node_text(item, {"title"})
+            link = _xml_node_text(item, {"link"})
+            if not link:
+                for child in list(item):
+                    if _xml_local(child.tag) == "link" and child.attrib.get("href"):
+                        link = child.attrib["href"]
+                        break
+            desc = _xml_node_text(item, {"description", "summary", "content", "encoded"})
+            pub = _xml_node_text(item, {"pubdate", "published", "updated", "date"})
+            if not title:
+                continue
+            desc = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", desc or "")).strip()
+            items.append({
+                "title": title.strip(),
+                "description": desc,
+                "source_url": (link or "").strip(),
+                "published_at": pub.strip(),
+                "source_name": source["name"],
+            })
+    except Exception as e:
+        items = {"_error": str(e)[:300]}
+    return items
+
+
+def _collect_gdelt(source):
+    """Collect articles from GDELT DOC 2.0 API. Returns list of item dicts."""
+    url = source["url"]
+    items = []
+    try:
+        resp = safe_http_get(url, timeout=15)
+        resp.raise_for_status()
+        data = resp.json()
+        articles = data.get("articles", []) if isinstance(data, dict) else []
+        for a in articles[:30]:
+            title = a.get("title") or ""
+            link = a.get("url") or ""
+            desc = a.get("seendescription") or a.get("description") or ""
+            pub = a.get("seendate") or ""
+            if not title:
+                continue
+            items.append({
+                "title": title.strip(),
+                "description": desc.strip(),
+                "source_url": link.strip(),
+                "published_at": pub.strip(),
+                "source_name": source["name"],
+            })
+    except Exception as e:
+        items = {"_error": str(e)[:300]}
+    return items
+
+
+def _store_global_activity(item, source_name):
+    """Dedup-aware insert of a global activity. Returns (inserted, activity_id)."""
+    db = get_db()
+    title = (item.get("title") or "").strip()
+    source_url = (item.get("source_url") or "").strip()
+    description = (item.get("description") or "").strip()
+    published_at = (item.get("published_at") or "").strip()
+    content_hash = compute_content_hash(title, source_url)
+
+    # Dedup by content hash
+    existing = db.execute(
+        "SELECT id FROM global_activities WHERE content_hash = ?", (content_hash,)
+    ).fetchone()
+    if existing:
+        return False, existing["id"]
+
+    # Dedup by source URL
+    if source_url:
+        existing = db.execute(
+            "SELECT id FROM global_activities WHERE source_url = ?", (source_url,)
+        ).fetchone()
+        if existing:
+            return False, existing["id"]
+
+    # Simple title similarity guard: skip near-duplicate titles already present
+    if title:
+        similar = db.execute(
+            "SELECT id FROM global_activities WHERE title = ? LIMIT 1", (title,)
+        ).fetchone()
+        if similar:
+            return False, similar["id"]
+
+    cat = _categorize(title + " " + description)
+    now = datetime.utcnow().isoformat()
+    cur = db.execute(
+        """
+        INSERT INTO global_activities
+        (title, description, category, source_name, source_url, published_at, discovered_at,
+         event_date, importance_score, verification_status, content_hash, language, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'unverified', ?, 'en', 'active', ?, ?)
+        """,
+        (
+            title, description, cat, source_name, source_url, published_at, now,
+            published_at, content_hash, now, now,
+        ),
+    )
+    db.commit()
+    return True, cur.lastrowid
+
+
+def _categorize(text):
+    text = (text or "").lower()
+    cats = {
+        "technology": ["software", "tech", "computer", "digital", "app", "platform", "api", "code"],
+        "artificial intelligence": ["ai", "artificial intelligence", "machine learning", "llm", "generative", "neural"],
+        "cybersecurity": ["cyber", "security", "breach", "hack", "vulnerability", "malware", "phishing"],
+        "business": ["business", "company", "corporate", "enterprise", "startup", "ceo", "revenue"],
+        "economy": ["economy", "economic", "inflation", "market", "stock", "finance", "bank"],
+        "marketing": ["marketing", "advertising", "brand", "campaign", "seo", "social media"],
+        "science": ["science", "research", "study", "discovery", "scientist", "experiment"],
+        "innovation": ["innovation", "invention", "breakthrough", "new technology"],
+        "government": ["government", "policy", "regulation", "law", "legislation"],
+        "regulations": ["regulation", "compliance", "rule", "standard"],
+        "healthcare": ["health", "medical", "hospital", "patient", "medicine"],
+        "education": ["education", "school", "university", "student", "learning"],
+        "environment": ["environment", "climate", "green", "sustainability", "carbon"],
+        "energy": ["energy", "oil", "gas", "electricity", "renewable", "solar", "wind"],
+        "retail": ["retail", "store", "shopping", "consumer", "e-commerce"],
+        "construction": ["construction", "building", "infrastructure", "architecture"],
+        "hospitality": ["hospitality", "hotel", "tourism", "travel", "restaurant"],
+        "food industry": ["food", "restaurant", "culinary", "beverage"],
+        "entrepreneurship": ["entrepreneur", "startup", "founder", "venture"],
+        "social media": ["facebook", "twitter", "linkedin", "instagram", "tiktok", "threads"],
+        "world events": ["world", "global", "international", "war", "conflict"],
+    }
+    best = "other"
+    best_score = 0
+    for cat, kws in cats.items():
+        score = sum(1 for kw in kws if kw in text)
+        if score > best_score:
+            best_score = score
+            best = cat
+    return best
+
+
+def _record_job(job_name, status, error_message=None):
+    db = get_db()
+    row = db.execute("SELECT id FROM collection_jobs WHERE job_name = ?", (job_name,)).fetchone()
+    now = datetime.utcnow().isoformat()
+    if row:
+        updates = {"status": status, "last_run": now, "updated_at": now}
+        if status == "completed":
+            updates["last_successful"] = now
+            updates["run_count"] = (db.execute("SELECT run_count FROM collection_jobs WHERE id = ?", (row["id"],)).fetchone()["run_count"] or 0) + 1
+        if error_message:
+            updates["error_message"] = error_message
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        vals = list(updates.values()) + [row["id"]]
+        db.execute(f"UPDATE collection_jobs SET {set_clause} WHERE id = ?", vals)
+    else:
+        db.execute(
+            "INSERT INTO collection_jobs (job_name, status, last_run, run_count, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)",
+            (job_name, status, now, now, now),
+        )
+    db.commit()
+
+
+@app.route("/api/intelligence/global", methods=["GET"])
+def api_list_global():
+    db = get_db()
+    category = request.args.get("category")
+    source = request.args.get("source")
+    country = request.args.get("country")
+    q = request.args.get("q")
+    sql = "SELECT * FROM global_activities WHERE status = 'active'"
+    params = []
+    if category:
+        sql += " AND category = ?"
+        params.append(category)
+    if source:
+        sql += " AND source_name = ?"
+        params.append(source)
+    if country:
+        sql += " AND country = ?"
+        params.append(country)
+    if q:
+        sql += " AND (title LIKE ? OR description LIKE ?)"
+        params.extend([f"%{q}%", f"%{q}%"])
+    sql += " ORDER BY published_at DESC, discovered_at DESC LIMIT 200"
+    rows = db.execute(sql, params).fetchall()
+    return jsonify({"ok": True, "activities": [dict(r) for r in rows]})
+
+
+@app.route("/api/intelligence/collect", methods=["POST"])
+def api_collect():
+    """Manually trigger global intelligence collection."""
+    db = get_db()
+    _seed_default_sources()
+    sources = db.execute("SELECT * FROM activity_sources WHERE active = 1").fetchall()
+    total_inserted = 0
+    total_errors = 0
+    results = []
+    for s in sources:
+        job_name = f"collect:{s['name']}"
+        _record_job(job_name, "running")
+        try:
+            if s["source_type"] in ("rss", "gdelt"):
+                blocked, reason = is_private_url(s["url"])
+                if blocked:
+                    _record_job(job_name, "failed", reason)
+                    total_errors += 1
+                    results.append({"source": s["name"], "error": reason})
+                    continue
+            if s["source_type"] == "rss":
+                items = _collect_rss(dict(s))
+            elif s["source_type"] == "gdelt":
+                items = _collect_gdelt(dict(s))
+            else:
+                items = []
+            if isinstance(items, dict) and "_error" in items:
+                _record_job(job_name, "failed", items["_error"])
+                total_errors += 1
+                results.append({"source": s["name"], "error": items["_error"]})
+                continue
+            inserted = 0
+            for item in items:
+                was_inserted, _ = _store_global_activity(item, s["name"])
+                if was_inserted:
+                    inserted += 1
+            _record_job(job_name, "completed")
+            total_inserted += inserted
+            results.append({"source": s["name"], "inserted": inserted, "fetched": len(items)})
+        except Exception as e:
+            _record_job(job_name, "failed", str(e)[:300])
+            total_errors += 1
+            results.append({"source": s["name"], "error": str(e)[:200]})
+    return jsonify({"ok": True, "inserted": total_inserted, "errors": total_errors, "results": results})
+
+
+@app.route("/api/intelligence/stats", methods=["GET"])
+def api_intelligence_stats():
+    db = get_db()
+    total = db.execute("SELECT COUNT(*) AS c FROM global_activities").fetchone()["c"]
+    by_category = db.execute(
+        "SELECT category, COUNT(*) AS c FROM global_activities WHERE status='active' GROUP BY category"
+    ).fetchall()
+    last_collect = db.execute(
+        "SELECT MAX(discovered_at) AS m FROM global_activities"
+    ).fetchone()["m"]
+    return jsonify({
+        "ok": True,
+        "total_activities": total,
+        "by_category": [dict(r) for r in by_category],
+        "last_collection": last_collect,
+    })
+
+
+# ============================================================
+# Phase 4: Company Intelligence - Relevance Matching Engine
+# ============================================================
+
+def _org_context_text(org_id):
+    """Gather all searchable text for an organization from profile, context, activities."""
+    db = get_db()
+    parts = []
+    profile = db.execute("SELECT * FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
+    if profile:
+        p = dict(profile)
+        for f in ("company_name", "company_description", "industry", "sub_industry", "country", "city",
+                  "products", "services", "target_audience", "unique_selling_points",
+                  "brand_positioning", "brand_voice", "industry_keywords", "keywords_to_avoid"):
+            v = p.get(f) or ""
+            if v:
+                parts.append(v)
+    contexts = db.execute("SELECT title, description, category FROM company_context WHERE org_id = ? AND status = 'active'", (org_id,)).fetchall()
+    for c in contexts:
+        if c["title"]:
+            parts.append(c["title"])
+        if c["description"]:
+            parts.append(c["description"])
+    activities = db.execute("SELECT title, description FROM company_activities WHERE org_id = ? AND status IN ('upcoming','active')", (org_id,)).fetchall()
+    for a in activities:
+        if a["title"]:
+            parts.append(a["title"])
+        if a["description"]:
+            parts.append(a["description"])
+    watch = db.execute("SELECT topic, keywords, excluded_keywords, geographic_scope FROM company_watch_topics WHERE org_id = ? AND active = 1", (org_id,)).fetchall()
+    for w in watch:
+        if w["topic"]:
+            parts.append(w["topic"])
+        if w["keywords"]:
+            parts.append(w["keywords"])
+    return " ".join(parts)
+
+
+def _org_keywords(org_id):
+    """Return (positive_keywords, negative_keywords, country, city) for an org."""
+    db = get_db()
+    positive = []
+    negative = []
+    country = ""
+    city = ""
+    profile = db.execute("SELECT * FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
+    if profile:
+        p = dict(profile)
+        country = (p.get("country") or "").strip()
+        city = (p.get("city") or "").strip()
+        for f in ("industry", "sub_industry", "products", "services", "target_audience",
+                  "unique_selling_points", "industry_keywords"):
+            v = p.get(f) or ""
+            if v:
+                positive.extend([k.strip() for k in v.split(",") if k.strip()])
+        v = p.get("keywords_to_avoid") or ""
+        if v:
+            negative.extend([k.strip() for k in v.split(",") if k.strip()])
+    watch = db.execute("SELECT keywords, excluded_keywords FROM company_watch_topics WHERE org_id = ? AND active = 1", (org_id,)).fetchall()
+    for w in watch:
+        if w["keywords"]:
+            positive.extend([k.strip() for k in w["keywords"].split(",") if k.strip()])
+        if w["excluded_keywords"]:
+            negative.extend([k.strip() for k in w["excluded_keywords"].split(",") if k.strip()])
+    return positive, negative, country, city
+
+
+def _text_contains_any(text, keywords):
+    text_l = (text or "").lower()
+    return [k for k in keywords if k and k.lower() in text_l]
+
+
+def _relevance_level(score):
+    if score >= 70:
+        return "high"
+    if score >= 40:
+        return "medium"
+    if score >= 1:
+        return "low"
+    return "not_relevant"
+
+
+def _impact_type(category, matched_keywords):
+    cat = (category or "").lower()
+    mkw = " ".join(matched_keywords or []).lower()
+    if any(k in mkw for k in ("regulation", "law", "compliance", "policy")):
+        return "regulatory_change"
+    if any(k in mkw for k in ("competitor", "rival", "launch", "product")):
+        return "competitive_development"
+    if any(k in mkw for k in ("customer", "client", "user", "demand")):
+        return "customer_interest"
+    if cat in ("business", "economy", "finance"):
+        return "opportunity"
+    return "general_information"
+
+
+def compute_relevance(org_id, activity):
+    """Deterministic relevance scoring. Returns dict with score, level, reasons, keywords, negatives, impact."""
+    db = get_db()
+    title = activity.get("title") or ""
+    description = activity.get("description") or ""
+    category = activity.get("category") or ""
+    activity_country = (activity.get("country") or "").strip()
+    combined = (title + " " + description).strip()
+
+    positive, negative, org_country, org_city = _org_keywords(org_id)
+
+    score = 0
+    reasons = []
+    matched_keywords = []
+    negatives = []
+
+    # Direct service/product match: +30
+    svc_matches = _text_contains_any(combined, positive)
+    if svc_matches:
+        score += 30
+        matched_keywords.extend(svc_matches[:5])
+        reasons.append(f"Direct match with company services/products: {', '.join(svc_matches[:3])}")
+
+    # Industry match: +25
+    ind_matches = _text_contains_any(combined, [k for k in positive if k.lower() in ((activity.get("industry") or "") + " " + combined).lower()])
+    # Use industry/sub-industry keywords specifically
+    profile = db.execute("SELECT industry, sub_industry, industry_keywords FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
+    ind_keywords = []
+    if profile:
+        for f in ("industry", "sub_industry", "industry_keywords"):
+            v = profile[f] or ""
+            ind_keywords.extend([k.strip() for k in v.split(",") if k.strip()])
+    ind_matches = _text_contains_any(combined, ind_keywords)
+    if ind_matches:
+        score += 25
+        for k in ind_matches:
+            if k not in matched_keywords:
+                matched_keywords.append(k)
+        reasons.append(f"Industry match: {', '.join(ind_matches[:3])}")
+
+    # Watch topic match: +20
+    watch = db.execute("SELECT topic, keywords FROM company_watch_topics WHERE org_id = ? AND active = 1", (org_id,)).fetchall()
+    topic_matches = []
+    for w in watch:
+        wkeys = [k.strip() for k in (w["keywords"] or "").split(",") if k.strip()]
+        wm = _text_contains_any(combined, wkeys) or ([w["topic"]] if w["topic"].lower() in combined.lower() else [])
+        if wm:
+            topic_matches.append((w["topic"], wm))
+    if topic_matches:
+        score += 20
+        for _, kws in topic_matches:
+            for k in kws:
+                if k not in matched_keywords:
+                    matched_keywords.append(k)
+        reasons.append(f"Watch topic match: {', '.join(t[0] for t in topic_matches[:3])}")
+
+    # Active project/context connection: +15
+    contexts = db.execute("SELECT title, description FROM company_context WHERE org_id = ? AND status = 'active'", (org_id,)).fetchall()
+    ctx_matches = _text_contains_any(combined, [c["title"] for c in contexts if c["title"]])
+    ctx_matches += _text_contains_any(combined, [c["description"] for c in contexts if c["description"]])
+    if ctx_matches:
+        score += 15
+        reasons.append("Connects to an active company project or context")
+
+    # Geographic relevance: +10
+    geo_match = False
+    if org_country and activity_country and org_country.lower() == activity_country.lower():
+        geo_match = True
+    if org_city and activity_country and org_city.lower() in activity_country.lower():
+        geo_match = True
+    watch_geo = db.execute("SELECT geographic_scope FROM company_watch_topics WHERE org_id = ? AND active = 1", (org_id,)).fetchall()
+    if not geo_match and any(w["geographic_scope"] == "global" for w in watch_geo):
+        geo_match = True
+    if geo_match:
+        score += 10
+        reasons.append("Geographically relevant to the organization")
+
+    # General business relevance: +5
+    if category in ("business", "economy", "finance", "entrepreneurship", "innovation"):
+        score += 5
+        reasons.append("General business relevance")
+
+    # Negative scoring
+    neg_matches = _text_contains_any(combined, negative)
+    if neg_matches:
+        score -= 20 * len(neg_matches)
+        negatives.extend(neg_matches)
+        reasons.append(f"Excluded keywords present: {', '.join(neg_matches[:3])}")
+    # dedup negatives
+    negatives = list(dict.fromkeys(negatives))
+
+    # Outdated development: -10 (older than 30 days)
+    try:
+        pub = activity.get("published_at") or ""
+        if pub:
+            from datetime import datetime as _dt
+            pub_date = _dt.fromisoformat(pub.replace("Z", "+00:00")) if "T" in pub else _dt.strptime(pub, "%a, %d %b %Y %H:%M:%S %Z")
+            if (datetime.utcnow() - pub_date.replace(tzinfo=None)).days > 30:
+                score -= 10
+                reasons.append("Development is older than 30 days")
+    except Exception:
+        pass
+
+    score = max(0, min(100, score))
+    level = _relevance_level(score)
+    impact = _impact_type(category, matched_keywords)
+
+    explanation = "; ".join(reasons) if reasons else "No significant match with company profile or watch topics."
+    if negatives:
+        explanation += " | Negative signals: " + ", ".join(negatives)
+
+    return {
+        "relevance_score": score,
+        "relevance_level": level,
+        "match_reason": explanation,
+        "matched_keywords": ", ".join(matched_keywords[:10]),
+        "negative_matches": ", ".join(negatives[:10]),
+        "impact_type": impact,
+        "geographic_relevance": geo_match,
+    }
+
+
+@app.route("/api/orgs/<int:org_id>/intelligence/match", methods=["POST"])
+def api_run_matching(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    activities = db.execute("SELECT * FROM global_activities WHERE status = 'active' ORDER BY published_at DESC").fetchall()
+    matched = 0
+    for a in activities:
+        a_dict = dict(a)
+        rel = compute_relevance(org_id, a_dict)
+        # Upsert match
+        existing = db.execute(
+            "SELECT id FROM organization_activity_matches WHERE org_id = ? AND activity_id = ?",
+            (org_id, a["id"]),
+        ).fetchone()
+        now = datetime.utcnow().isoformat()
+        if existing:
+            db.execute(
+                """
+                UPDATE organization_activity_matches
+                SET relevance_score = ?, relevance_level = ?, match_reason = ?,
+                    matched_keywords = ?, impact_type = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (rel["relevance_score"], rel["relevance_level"], rel["match_reason"],
+                 rel["matched_keywords"], rel["impact_type"], now, existing["id"]),
+            )
+        else:
+            db.execute(
+                """
+                INSERT INTO organization_activity_matches
+                (org_id, activity_id, relevance_score, relevance_level, match_reason,
+                 matched_keywords, impact_type, review_status, content_opportunity, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)
+                """,
+                (org_id, a["id"], rel["relevance_score"], rel["relevance_level"],
+                 rel["match_reason"], rel["matched_keywords"], rel["impact_type"], now, now),
+            )
+        matched += 1
+    db.commit()
+    return jsonify({"ok": True, "matched": matched})
+
+
+@app.route("/api/orgs/<int:org_id>/intelligence", methods=["GET"])
+def api_org_intelligence(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    review = request.args.get("review")  # pending, accepted, rejected, reviewed
+    level = request.args.get("level")
+    sql = """
+        SELECT m.*, ga.title, ga.description, ga.category, ga.source_name, ga.source_url,
+               ga.published_at, ga.discovered_at, ga.event_date, ga.importance_score
+        FROM organization_activity_matches m
+        JOIN global_activities ga ON ga.id = m.activity_id
+        WHERE m.org_id = ? AND ga.status = 'active'
+    """
+    params = [org_id]
+    if review:
+        sql += " AND m.review_status = ?"
+        params.append(review)
+    if level:
+        sql += " AND m.relevance_level = ?"
+        params.append(level)
+    sql += " ORDER BY m.relevance_score DESC, ga.published_at DESC"
+    rows = db.execute(sql, params).fetchall()
+    return jsonify({"ok": True, "matches": [dict(r) for r in rows]})
+
+
+@app.route("/api/matches/<int:match_id>/review", methods=["POST"])
+def api_review_match(match_id):
+    db = get_db()
+    row = db.execute("SELECT org_id, activity_id FROM organization_activity_matches WHERE id = ?", (match_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    status = data.get("review_status")
+    if status not in ("accepted", "rejected", "reviewed"):
+        return jsonify({"error": "invalid review_status"}), 400
+    now = datetime.utcnow().isoformat()
+    db.execute(
+        "UPDATE organization_activity_matches SET review_status = ?, updated_at = ? WHERE id = ?",
+        (status, now, match_id),
+    )
+    db.commit()
+    return jsonify({"ok": True, "review_status": status})
+
+
+@app.route("/api/matches/<int:match_id>/create-idea", methods=["POST"])
+def api_create_idea_from_match(match_id):
+    db = get_db()
+    row = db.execute("SELECT org_id, activity_id FROM organization_activity_matches WHERE id = ?", (match_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    org_id = row["org_id"]
+    err = require_org_access(org_id)
+    if err:
+        return err
+    activity = db.execute("SELECT title, description, category, source_name, source_url, published_at FROM global_activities WHERE id = ?", (row["activity_id"],)).fetchone()
+    if not activity:
+        return jsonify({"error": "activity not found"}), 404
+    data = request.get_json(silent=True) or {}
+    title = (data.get("title") or "").strip() or f"Idea: {activity['title']}"
+    pillar = data.get("pillar", "")
+    notes = data.get("notes", "")
+    source_note = f"Derived from global development: {activity['title']} ({activity['source_name']})"
+    if activity['source_url']:
+        source_note += f" - {activity['source_url']}"
+    notes = (notes + "\n" + source_note).strip() if notes else source_note
+    db.execute(
+        "INSERT INTO content_ideas (org_id, title, pillar, status, source_date, notes) VALUES (?, ?, ?, 'idea', ?, ?)",
+        (org_id, title, pillar, date.today().isoformat(), notes),
+    )
+    db.execute(
+        "UPDATE organization_activity_matches SET content_opportunity = 1, review_status = 'accepted', updated_at = ? WHERE id = ?",
+        (datetime.utcnow().isoformat(), match_id),
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
+# ============================================================
+# Phase 5: Content Intelligence - Opportunities & Idea Selection
+# ============================================================
+
+def _generate_opportunities(org_id):
+    """Build content opportunities from accepted/high-relevance matches and company activities."""
+    db = get_db()
+    opportunities = []
+
+    # From high/medium relevance accepted matches
+    matches = db.execute(
+        """
+        SELECT m.*, ga.title, ga.description, ga.category, ga.source_name, ga.source_url,
+               ga.published_at
+        FROM organization_activity_matches m
+        JOIN global_activities ga ON ga.id = m.activity_id
+        WHERE m.org_id = ? AND ga.status = 'active'
+          AND m.relevance_level IN ('high','medium')
+          AND m.review_status IN ('accepted','reviewed')
+        ORDER BY m.relevance_score DESC
+        LIMIT 30
+        """,
+        (org_id,),
+    ).fetchall()
+    for m in matches:
+        opportunities.append({
+            "source_type": "global_development",
+            "source_id": m["activity_id"],
+            "title": f"Content idea: {m['title']}",
+            "description": (m["description"] or "")[:300],
+            "relevance_score": m["relevance_score"],
+            "impact_type": m["impact_type"],
+            "source_name": m["source_name"],
+            "source_url": m["source_url"],
+        })
+
+    # From shareable company activities
+    activities = db.execute(
+        "SELECT * FROM company_activities WHERE org_id = ? AND shareable = 1 AND status IN ('upcoming','active') ORDER BY priority DESC, created_at DESC LIMIT 20",
+        (org_id,),
+    ).fetchall()
+    for a in activities:
+        opportunities.append({
+            "source_type": "company_activity",
+            "source_id": a["id"],
+            "title": f"Company update: {a['title']}",
+            "description": (a["description"] or "")[:300],
+            "relevance_score": 80,
+            "impact_type": "opportunity",
+            "source_name": "Company Activity",
+            "source_url": "",
+        })
+
+    return opportunities
+
+
+@app.route("/api/orgs/<int:org_id>/content-opportunities", methods=["GET"])
+def api_list_content_opportunities(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    # Persist opportunities into content_opportunities table (dedup by title+source_type+source_id)
+    opps = _generate_opportunities(org_id)
+    now = datetime.utcnow().isoformat()
+    for o in opps:
+        existing = db.execute(
+            "SELECT id FROM content_opportunities WHERE org_id = ? AND source_type = ? AND source_id = ?",
+            (org_id, o["source_type"], o["source_id"]),
+        ).fetchone()
+        if not existing:
+            db.execute(
+                """
+                INSERT INTO content_opportunities
+                (org_id, title, description, source_type, source_id, relevance_score, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)
+                """,
+                (org_id, o["title"], o["description"], o["source_type"], o["source_id"],
+                 o["relevance_score"], now, now),
+            )
+    db.commit()
+    rows = db.execute(
+        "SELECT * FROM content_opportunities WHERE org_id = ? ORDER BY relevance_score DESC, created_at DESC",
+        (org_id,),
+    ).fetchall()
+    return jsonify({"ok": True, "opportunities": [dict(r) for r in rows]})
+
+
+@app.route("/api/opportunities/<int:opp_id>/create-idea", methods=["POST"])
+def api_create_idea_from_opportunity(opp_id):
+    db = get_db()
+    row = db.execute("SELECT org_id, title, description, pillar FROM content_opportunities WHERE id = ?", (opp_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    title = (data.get("title") or row["title"] or "").strip()
+    pillar = data.get("pillar", row["pillar"] or "")
+    notes = data.get("notes", row["description"] or "")
+    db.execute(
+        "INSERT INTO content_ideas (org_id, title, pillar, status, source_date, notes) VALUES (?, ?, ?, 'idea', ?, ?)",
+        (row["org_id"], title, pillar, date.today().isoformat(), notes),
+    )
+    db.execute(
+        "UPDATE content_opportunities SET status = 'converted', updated_at = ? WHERE id = ?",
+        (datetime.utcnow().isoformat(), opp_id),
+    )
+    db.commit()
+    return jsonify({"ok": True})
+
+
+def _select_content_idea(org_id, preference="balanced"):
+    """Select a content idea using priority: campaign/time-sensitive > high-relevance dev > active project > existing idea > weekly plan > evergreen."""
+    db = get_db()
+    # 1. Approved/published campaign ideas (status = 'approved')
+    row = db.execute(
+        "SELECT id, title, pillar, notes FROM content_ideas WHERE org_id = ? AND status = 'approved' ORDER BY created_at DESC LIMIT 1",
+        (org_id,),
+    ).fetchone()
+    if row:
+        return {"source": "campaign", "id": row["id"], "title": row["title"], "pillar": row["pillar"], "notes": row["notes"]}
+
+    # 2. High-relevance accepted match (already an opportunity)
+    row = db.execute(
+        """
+        SELECT ci.id, ci.title, ci.pillar, ci.notes
+        FROM content_ideas ci
+        JOIN content_opportunities co ON co.content_idea_id = ci.id
+        WHERE ci.org_id = ? AND co.status = 'open'
+        ORDER BY co.relevance_score DESC LIMIT 1
+        """,
+        (org_id,),
+    ).fetchone()
+    if row:
+        return {"source": "global_development", "id": row["id"], "title": row["title"], "pillar": row["pillar"], "notes": row["notes"]}
+
+    # 3. Existing non-used idea
+    used = db.execute("SELECT idea_id FROM content_idea_usage WHERE org_id = ?", (org_id,)).fetchall()
+    used_ids = [u["idea_id"] for u in used]
+    if used_ids:
+        placeholders = ",".join(["?"] * len(used_ids))
+        row = db.execute(
+            f"SELECT id, title, pillar, notes FROM content_ideas WHERE org_id = ? AND id NOT IN ({placeholders}) AND status = 'idea' ORDER BY created_at DESC LIMIT 1",
+            [org_id] + used_ids,
+        ).fetchone()
+    else:
+        row = db.execute(
+            "SELECT id, title, pillar, notes FROM content_ideas WHERE org_id = ? AND status = 'idea' ORDER BY created_at DESC LIMIT 1",
+            (org_id,),
+        ).fetchone()
+    if row:
+        return {"source": "existing_idea", "id": row["id"], "title": row["title"], "pillar": row["pillar"], "notes": row["notes"]}
+
+    # 4. Weekly plan core idea for today
+    dow = date.today().strftime("%a")
+    wp = db.execute("SELECT core_idea FROM weekly_plan WHERE org_id = ? AND day_of_week = ?", (org_id, dow)).fetchone()
+    if wp and wp["core_idea"]:
+        return {"source": "weekly_plan", "id": None, "title": wp["core_idea"], "pillar": "", "notes": ""}
+
+    # 5. Evergreen fallback
+    return {"source": "evergreen", "id": None, "title": "Industry insight", "pillar": "", "notes": ""}
+
+
+def _record_idea_usage(org_id, idea_id, task_date, platform_id):
+    db = get_db()
+    db.execute(
+        "INSERT INTO content_idea_usage (org_id, idea_id, task_date, platform_id, used_at) VALUES (?, ?, ?, ?, ?)",
+        (org_id, idea_id, task_date, platform_id, datetime.utcnow().isoformat()),
+    )
+    db.commit()
+
+
+@app.route("/api/orgs/<int:org_id>/content-opportunities/select-idea", methods=["POST"])
+def api_select_idea(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    preference = data.get("preference", "balanced")
+    idea = _select_content_idea(org_id, preference)
+    return jsonify({"ok": True, "idea": idea})
+
+
+# ============================================================
+# Phase 6/7: Content Generation - Calendar Integration API
+# ============================================================
+
+@app.route("/api/task/<int:task_id>/generate", methods=["POST"])
+def api_generate_content(task_id):
+    db = get_db()
+    task = db.execute(
+        """
+        SELECT dt.id, dt.org_id, dt.task_date, dt.platform_id, dt.content, dt.status,
+               p.name AS platform_name
+        FROM daily_tasks dt
+        JOIN platforms p ON p.id = dt.platform_id
+        WHERE dt.id = ? AND dt.deleted = 0
+        """,
+        (task_id,),
+    ).fetchone()
+    if not task:
+        return jsonify({"error": "task not found"}), 404
+    org_id = task["org_id"]
+    err = require_org_access(org_id)
+    if err:
+        return err
+
+    settings = db.execute(
+        "SELECT max_generations_per_day FROM generation_settings WHERE org_id = ?", (org_id,)
+    ).fetchone()
+    limit = settings["max_generations_per_day"] if settings else 10
+    if limit and limit > 0:
+        used = db.execute(
+            "SELECT COUNT(*) AS c FROM content_generation_history WHERE org_id = ? AND substr(created_at, 1, 10) = ?",
+            (org_id, datetime.utcnow().date().isoformat()),
+        ).fetchone()["c"]
+        if used >= limit:
+            return jsonify({
+                "error": "daily generation limit reached",
+                "limit": limit,
+                "used": used,
+            }), 429
+
+    data = request.get_json(silent=True) or {}
+    preference = data.get("preference")
+    idea_title = data.get("idea_title")
+
+    result = generate_content(
+        db,
+        org_id,
+        task_id,
+        task["task_date"],
+        task["platform_id"],
+        task["platform_name"],
+        preference=preference,
+        idea_override=idea_title,
+    )
+    return jsonify(result)
+
+
+@app.route("/api/task/<int:task_id>/generation-history", methods=["GET"])
+def api_generation_history(task_id):
+    db = get_db()
+    task = db.execute("SELECT org_id FROM daily_tasks WHERE id = ? AND deleted = 0", (task_id,)).fetchone()
+    if not task:
+        return jsonify({"error": "task not found"}), 404
+    err = require_org_access(task["org_id"])
+    if err:
+        return err
+    rows = get_generation_history(db, task_id)
+    return jsonify({"ok": True, "history": rows})
+
+
+@app.route("/api/generation-history/<int:history_id>/restore", methods=["POST"])
+def api_restore_generation(history_id):
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    task_id = data.get("task_id")
+    if not task_id:
+        return jsonify({"error": "task_id required"}), 400
+    try:
+        task_id = int(task_id)
+    except (TypeError, ValueError):
+        return jsonify({"error": "invalid task_id"}), 400
+    history_row = db.execute(
+        "SELECT org_id FROM content_generation_history WHERE id = ?", (history_id,)
+    ).fetchone()
+    if not history_row:
+        return jsonify({"error": "history not found"}), 404
+    err = require_org_access(history_row["org_id"])
+    if err:
+        return err
+    restored = restore_generation(db, history_id, task_id)
+    if not restored:
+        return jsonify({"error": "history not found"}), 404
+    return jsonify({"ok": True, "restored": restored})
+
+
+# ============================================================
+# Phase 7/8: UI Pages for new sections
+# ============================================================
+
+@app.route("/org/<int:org_id>/intelligence")
+def intelligence(org_id):
+    db = get_db()
+    if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    matches = db.execute(
+        """
+        SELECT m.id, m.relevance_score, m.relevance_level, m.match_reason, m.review_status, m.impact_type,
+               ga.title, ga.description, ga.category, ga.source_name, ga.source_url, ga.published_at
+        FROM organization_activity_matches m
+        JOIN global_activities ga ON ga.id = m.activity_id
+        WHERE m.org_id = ? AND ga.status = 'active'
+        ORDER BY m.relevance_score DESC, ga.published_at DESC
+        LIMIT 100
+        """,
+        (org_id,),
+    ).fetchall()
+    stats = db.execute("SELECT COUNT(*) AS c FROM organization_activity_matches WHERE org_id = ?", (org_id,)).fetchone()
+    high = db.execute("SELECT COUNT(*) AS c FROM organization_activity_matches WHERE org_id = ? AND relevance_level='high'", (org_id,)).fetchone()
+    medium = db.execute("SELECT COUNT(*) AS c FROM organization_activity_matches WHERE org_id = ? AND relevance_level='medium'", (org_id,)).fetchone()
+    pending = db.execute("SELECT COUNT(*) AS c FROM organization_activity_matches WHERE org_id = ? AND review_status='pending'", (org_id,)).fetchone()
+    return render_template(
+        "intelligence.html",
+        orgs=orgs, current_org=current, org_id=org_id,
+        matches=[dict(r) for r in matches],
+        total=stats["c"] if stats else 0, high=high["c"] if high else 0,
+        medium=medium["c"] if medium else 0, pending=pending["c"] if pending else 0,
+    )
+
+
+@app.route("/org/<int:org_id>/knowledge")
+def knowledge(org_id):
+    db = get_db()
+    if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    profile = db.execute("SELECT * FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
+    context = db.execute("SELECT * FROM company_context WHERE org_id = ? ORDER BY created_at DESC", (org_id,)).fetchall()
+    activities = db.execute("SELECT * FROM company_activities WHERE org_id = ? ORDER BY created_at DESC", (org_id,)).fetchall()
+    social = db.execute("SELECT * FROM company_social_profiles WHERE org_id = ? ORDER BY platform", (org_id,)).fetchall()
+    documents = db.execute(
+        """
+        SELECT id, filename, original_filename, file_type, file_size,
+               extraction_status, created_at
+        FROM company_documents WHERE org_id = ? ORDER BY created_at DESC
+        """,
+        (org_id,),
+    ).fetchall()
+    pillars = db.execute("SELECT * FROM company_content_pillars WHERE org_id = ? ORDER BY pillar_type DESC, name", (org_id,)).fetchall()
+    watch = db.execute("SELECT * FROM company_watch_topics WHERE org_id = ? ORDER BY created_at DESC", (org_id,)).fetchall()
+    return render_template(
+        "knowledge.html",
+        orgs=orgs, current_org=current, org_id=org_id,
+        profile=dict(profile) if profile else None,
+        context=[dict(r) for r in context],
+        activities=[dict(r) for r in activities],
+        social=[dict(r) for r in social],
+        documents=[dict(r) for r in documents],
+        pillars=[dict(r) for r in pillars],
+        watch=[dict(r) for r in watch],
+    )
+
+
+@app.route("/api/health")
+def api_health():
+    db = get_db()
+    db.execute("SELECT 1").fetchone()
+    return jsonify({"ok": True, "database": True})
+
+
+@app.errorhandler(HTTPException)
+def handle_http_error(e):
+    if request.path.startswith("/api/") or request.is_json:
+        return jsonify({"error": e.description, "status": e.code}), e.code
+    return e
+
+
+@app.errorhandler(Exception)
+def handle_unexpected_error(e):
+    if isinstance(e, HTTPException):
+        return handle_http_error(e)
+    app.logger.exception("Unhandled error on %s %s", request.method, request.path)
+    if app.debug:
+        raise e
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "internal server error"}), 500
+    return "Internal server error", 500
+
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=os.environ.get("CONTENT_LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    host = os.environ.get("CONTENT_HOST", "127.0.0.1")
+    try:
+        port = int(os.environ.get("CONTENT_PORT", "5050"))
+    except ValueError:
+        port = 5050
+    debug = os.environ.get("CONTENT_DEBUG", "").lower() in ("1", "true", "yes")
+    app.run(host=host, port=port, debug=debug)

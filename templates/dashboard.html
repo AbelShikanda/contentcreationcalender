@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="dash-hero">
+  <div>
+    <h1>{{ greeting }}</h1>
+    <p>{{ today.strftime('%A, %d %B %Y') }} &bull; {{ current_org.name }}</p>
+  </div>
+  <div class="hero-actions">
+    <a href="{{ url_for('scheduler', org_id=org_id) }}" class="btn" style="background:#059669;">Generate week</a>
+    <a href="{{ url_for('ideas', org_id=org_id) }}" class="btn">New idea</a>
+    <a href="{{ url_for('knowledge', org_id=org_id) }}" class="btn" style="background:#4b5563;">Knowledge</a>
+  </div>
+</div>
+
+<div class="metrics-grid">
+  <div class="metric-card">
+    <div class="metric-value">{{ today_done }}/{{ today_total }}</div>
+    <div class="metric-label">Today's tasks</div>
+    <div class="metric-note">{{ today_pct }}% complete today.</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-value">{{ overdue_tasks }}</div>
+    <div class="metric-label">Overdue</div>
+    <div class="metric-note">Pending tasks dated before today.</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-value">{{ upcoming_7 }}</div>
+    <div class="metric-label">Next 7 days</div>
+    <div class="metric-note">Scheduled tasks in the coming week.</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-value">{{ pct }}%</div>
+    <div class="metric-label">Completion rate</div>
+    <div class="metric-note">{{ done_tasks }} of {{ total_tasks }} tasks done.</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-value">{{ pending_tasks }}</div>
+    <div class="metric-label">Pending</div>
+    <div class="metric-note">Tasks waiting to be worked on.</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-value">{{ ideas_total }}</div>
+    <div class="metric-label">Ideas</div>
+    <div class="metric-note">{{ ideas_published }} published.</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-value">{{ matches_pending }}</div>
+    <div class="metric-label">Intelligence</div>
+    <div class="metric-note">Matches awaiting review.</div>
+  </div>
+</div>
+
+{% if overdue_list %}
+<div class="card" style="border-color:#7f1d1d;background:linear-gradient(180deg,rgba(127,29,29,0.18),var(--surface));">
+  <div class="card-header">
+    <h2 style="font-size:1.05rem;margin:0;color:#fca5a5;">Needs attention</h2>
+    <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" class="btn btn-sm" style="background:#7f1d1d;">Open calendar</a>
+  </div>
+  <ul class="data-list">
+    {% for t in overdue_list %}
+    <li>
+      <span class="dl-main">{{ t.name }} <span class="muted">· {{ t.task_date }}</span></span>
+      <span class="dl-meta">{{ t.best_time or '—' }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div class="split-grid">
+  <div class="card">
+    <div class="card-header">
+      <h2 style="font-size:1.05rem;margin:0;">Today's schedule</h2>
+      <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" class="btn btn-sm">Open calendar</a>
+    </div>
+    {% if today_tasks %}
+    <ul class="task-feed">
+      {% for t in today_tasks %}
+      <li class="task-feed-row">
+        <span class="feed-time">{{ t.best_time or '—' }}</span>
+        <span class="feed-body">
+          <span class="feed-title">{{ t.name }}</span>
+          <span class="feed-sub">{{ (t.content or t.format or '')[:110] }}</span>
+        </span>
+        <span class="pill {{ 'green' if t.status == 'done' else ('amber' if t.status == 'pending' else '') }}">{{ t.status }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty-state">
+      <p>No tasks scheduled for today.</p>
+      <a href="{{ url_for('scheduler', org_id=org_id) }}" class="btn btn-sm">Generate a schedule</a>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 style="font-size:1.05rem;margin:0;">Next 7 days</h2>
+      <a href="{{ url_for('agenda', org_id=org_id) }}" class="btn btn-sm">Agenda</a>
+    </div>
+    <div class="upcoming-list">
+      {% for day in upcoming_days %}
+      <div class="upcoming-day">
+        <div class="upcoming-day-head">
+          <span>{{ day.label }}</span>
+          <span class="muted">{{ day.tasks|length }} task{{ '' if day.tasks|length == 1 else 's' }}</span>
+        </div>
+        {% for t in day.tasks[:3] %}
+        <div class="upcoming-task">
+          <span class="feed-time">{{ t.best_time or '—' }}</span>
+          <span class="upcoming-name">{{ t.name }}</span>
+          <span class="pill {{ 'green' if t.status == 'done' else 'amber' }}">{{ t.status }}</span>
+        </div>
+        {% endfor %}
+        {% if day.tasks|length > 3 %}
+        <div class="muted" style="font-size:0.74rem;">+{{ day.tasks|length - 3 }} more</div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="split-grid">
+  <div class="card">
+    <div class="card-header">
+      <h2 style="font-size:1.05rem;margin:0;">Recent ideas</h2>
+      <a href="{{ url_for('ideas', org_id=org_id) }}" class="btn btn-sm">All ideas</a>
+    </div>
+    <ul class="data-list">
+      {% for idea in recent_ideas %}
+      <li>
+        <span class="dl-main">{{ idea.title }}{% if idea.pillar %} <span class="muted">· {{ idea.pillar }}</span>{% endif %}</span>
+        <span class="dl-meta"><span class="pill blue">{{ idea.status }}</span></span>
+      </li>
+      {% else %}
+      <li><span class="muted">No ideas captured yet.</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 style="font-size:1.05rem;margin:0;">Recently completed</h2>
+      <a href="{{ url_for('metrics', org_id=org_id) }}" class="btn btn-sm">Metrics</a>
+    </div>
+    <ul class="data-list">
+      {% for t in recent_done %}
+      <li>
+        <span class="dl-main">{{ t.name }} <span class="muted">· {{ t.task_date }}</span></span>
+        <span class="dl-meta"><span class="pill green">done</span></span>
+      </li>
+      {% else %}
+      <li><span class="muted">No completed tasks yet.</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+</div>
+{% endblock %}

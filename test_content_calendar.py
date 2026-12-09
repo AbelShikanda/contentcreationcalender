@@ -1,0 +1,343 @@
+import sys
+import os
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import app as app_module
+
+
+def test_calendar_page_loads():
+    """Dashboard/calendar page should return 200."""
+    client = app_module.app.test_client()
+    org_id = 1
+    resp = client.get(f"/org/{org_id}/monthly-calendar")
+    assert resp.status_code == 200, f"Expected 200, got {resp.status_code}"
+
+
+def test_root_redirects_to_calendar():
+    """Root should redirect to monthly calendar."""
+    client = app_module.app.test_client()
+    resp = client.get("/")
+    assert resp.status_code == 302
+
+
+def test_api_task_get_returns_data():
+    """GET /api/task/<id> should return task details including platform fields."""
+    client = app_module.app.test_client()
+    # Find an existing task
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        task = db.execute("SELECT id FROM daily_tasks LIMIT 1").fetchone()
+    if task is None:
+        # Create one
+        resp = client.post("/api/tasks", json={"task_date": "2026-12-25", "platform_id": 1})
+        assert resp.status_code in (200, 409)
+        task_id = resp.get_json()["id"]
+    else:
+        task_id = task["id"]
+
+    resp = client.get(f"/api/task/{task_id}")
+    assert resp.status_code == 200, f"Expected 200, got {resp.status_code}"
+    data = resp.get_json()
+    assert data["id"] == task_id
+    assert "name" in data
+    assert "status" in data
+    assert "content" in data
+    assert "link" in data
+    assert "notes" in data
+    assert "best_time" in data
+    assert "platform_id" in data
+
+
+def test_api_task_post_save_works():
+    """POST /api/task/<id> should save status/content/link/notes/best_time."""
+    client = app_module.app.test_client()
+    # Find/create a task
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        task = db.execute("SELECT id FROM daily_tasks LIMIT 1").fetchone()
+    if task is None:
+        resp = client.post("/api/tasks", json={"task_date": "2026-12-25", "platform_id": 1})
+        task_id = resp.get_json()["id"]
+    else:
+        task_id = task["id"]
+
+    payload = {
+        "status": "done",
+        "content": "updated test content",
+        "link": "https://example.com",
+        "notes": "test notes",
+        "best_time": "09:30",
+    }
+    resp = client.post(f"/api/task/{task_id}", json=payload)
+    assert resp.status_code == 200, f"Expected 200, got {resp.status_code}: {resp.get_data(as_text=True)}"
+    data = resp.get_json()
+    assert data["ok"] is True, f"Expected ok=True, got: {data}"
+
+    # Verify it was actually saved
+    resp2 = client.get(f"/api/task/{task_id}")
+    saved = resp2.get_json()
+    assert saved["status"] == "done", f"Expected status=done, got {saved.get('status')}"
+    assert saved["content"] == "updated test content", f"Expected content='updated test content', got {saved.get('content')}"
+    assert saved["link"] == "https://example.com", f"Expected link='https://example.com', got {saved.get('link')}"
+    assert saved["notes"] == "test notes", f"Expected notes='test notes', got {saved.get('notes')}"
+    assert saved["best_time"] == "09:30", f"Expected best_time='09:30', got {saved.get('best_time')}"
+
+
+def test_api_task_delete_works():
+    """DELETE /api/task/<id> should remove the task."""
+    client = app_module.app.test_client()
+
+    # Create a task on a future date
+    create_resp = client.post(
+        "/api/tasks",
+        json={"task_date": "2026-12-25", "platform_id": 2},
+    )
+    assert create_resp.status_code in (200, 409), f"Create failed: {create_resp.status_code}"
+    task_id = create_resp.get_json()["id"]
+
+    # Verify it exists
+    get_resp = client.get(f"/api/task/{task_id}")
+    assert get_resp.status_code == 200
+
+    # Delete it
+    del_resp = client.delete(f"/api/task/{task_id}")
+    assert del_resp.status_code == 200, f"Delete failed: {del_resp.status_code}"
+    del_data = del_resp.get_json()
+    assert del_data["ok"] is True
+
+    # Verify it's gone
+    get_resp2 = client.get(f"/api/task/{task_id}")
+    assert get_resp2.status_code == 404
+
+
+def test_api_create_and_delete_full_cycle():
+    """Full cycle: create task, verify exists, delete it, verify gone."""
+    client = app_module.app.test_client()
+
+    # Create a new task on a far-future date
+    create_resp = client.post(
+        "/api/tasks",
+        json={"task_date": "2026-12-31", "platform_id": 3},
+    )
+    if create_resp.status_code == 409:
+        task_id = create_resp.get_json()["id"]
+    else:
+        assert create_resp.status_code == 200
+        task_id = create_resp.get_json()["id"]
+
+    # Verify it exists
+    get_resp = client.get(f"/api/task/{task_id}")
+    assert get_resp.status_code == 200
+
+    # Delete it
+    del_resp = client.delete(f"/api/task/{task_id}")
+    assert del_resp.status_code == 200
+    assert del_resp.get_json()["ok"] is True
+
+    # Verify it's gone
+    get_resp2 = client.get(f"/api/task/{task_id}")
+    assert get_resp2.status_code == 404
+
+
+def test_delete_nonexistent_task_returns_404():
+    """DELETE /api/task/<id> for non-existent task returns 404."""
+    client = app_module.app.test_client()
+    resp = client.delete("/api/task/999999")
+    assert resp.status_code == 404
+
+
+def test_save_nonexistent_task_returns_404():
+    """POST /api/task/<id> for non-existent task returns 404."""
+    client = app_module.app.test_client()
+    resp = client.post("/api/task/999999", json={"status": "done"})
+    assert resp.status_code == 404
+
+
+def test_health_endpoint():
+    """Health endpoint should confirm the database is reachable."""
+    client = app_module.app.test_client()
+    resp = client.get("/api/health")
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True and data["database"] is True
+
+
+def test_monthly_calendar_renders_weekday_headers():
+    """Calendar grid must render Monday-Sunday column headers."""
+    client = app_module.app.test_client()
+    resp = client.get("/org/1/monthly-calendar")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    for day in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"):
+        assert f">{day}<" in body, f"Missing weekday header: {day}"
+
+
+def test_invalid_task_date_returns_400():
+    """Creating a task with a malformed date should fail gracefully, not 500."""
+    client = app_module.app.test_client()
+    resp = client.post("/api/tasks", json={"task_date": "not-a-date", "platform_id": 1})
+    assert resp.status_code == 400
+    assert "error" in resp.get_json()
+
+
+def test_invalid_generate_week_start_returns_400():
+    """Generating a week with a bad start date should return 400."""
+    client = app_module.app.test_client()
+    resp = client.post("/api/generate-week", json={"start": "2026-13-45"})
+    assert resp.status_code == 400
+
+
+def test_best_time_must_be_unique_per_day():
+    """Two tasks on the same day cannot use the same best_time."""
+    client = app_module.app.test_client()
+    day = "2098-07-04"
+    ids = []
+    for platform_id in (2, 3):
+        resp = client.post("/api/tasks", json={"task_date": day, "platform_id": platform_id})
+        assert resp.status_code in (200, 409), resp.get_data(as_text=True)
+        ids.append(resp.get_json()["id"])
+
+    assert client.post(f"/api/task/{ids[0]}", json={"best_time": "13:00"}).status_code == 200
+    conflict = client.post(f"/api/task/{ids[1]}", json={"best_time": "13:00"})
+    assert conflict.status_code == 409
+    assert "already used" in conflict.get_json()["error"]
+
+    invalid = client.post(f"/api/task/{ids[1]}", json={"best_time": "25:99"})
+    assert invalid.status_code == 400
+
+    assert client.post(f"/api/task/{ids[1]}", json={"best_time": "14:00"}).status_code == 200
+    for task_id in ids:
+        client.delete(f"/api/task/{task_id}")
+
+
+def test_social_profile_update():
+    """PUT /api/social-profiles/<id> updates platform and URL."""
+    client = app_module.app.test_client()
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        org_id = db.execute("SELECT id FROM organizations ORDER BY id LIMIT 1").fetchone()["id"]
+
+    created = client.post(
+        f"/api/orgs/{org_id}/social-profiles",
+        json={"platform": "TestNet", "url": "https://example.com/test"},
+    )
+    assert created.status_code == 200, created.get_data(as_text=True)
+
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        row = db.execute(
+            "SELECT id FROM company_social_profiles WHERE org_id = ? AND platform = 'TestNet' ORDER BY id DESC LIMIT 1",
+            (org_id,),
+        ).fetchone()
+    assert row is not None
+
+    updated = client.put(
+        f"/api/social-profiles/{row['id']}",
+        json={"platform": "TestNet2", "url": "https://example.com/test2"},
+    )
+    assert updated.status_code == 200, updated.get_data(as_text=True)
+    assert updated.get_json()["ok"] is True
+
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        saved = db.execute(
+            "SELECT platform, url FROM company_social_profiles WHERE id = ?", (row["id"],)
+        ).fetchone()
+    assert saved["platform"] == "TestNet2"
+    assert saved["url"] == "https://example.com/test2"
+
+    assert client.delete(f"/api/social-profiles/{row['id']}").status_code == 200
+
+
+def test_metrics_page_includes_breakdowns():
+    """Metrics page explains and displays completion, platform and recent activity."""
+    client = app_module.app.test_client()
+    resp = client.get("/org/1/metrics")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    for text in ("Completion Rate", "By platform", "Last 7 days", "Idea pipeline", "Next up"):
+        assert text in body, f"Missing metrics section: {text}"
+
+
+def test_knowledge_page_includes_full_crud_tabs():
+    """Knowledge page exposes CRUD tabs for every knowledge section."""
+    client = app_module.app.test_client()
+    resp = client.get("/org/1/knowledge")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    for text in (
+        "Company Profile", "Context", "Activities", "Social Profiles",
+        "Watch Topics", "Content Pillars", "Documents",
+    ):
+        assert text in body, f"Missing knowledge tab: {text}"
+
+
+def test_dashboard_page_loads():
+    """Dashboard should render stats and today's schedule."""
+    client = app_module.app.test_client()
+    resp = client.get("/org/1/dashboard")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    assert "Today's schedule" in body
+    assert "Completion rate" in body
+    assert "Next 7 days" in body
+
+
+def test_agenda_page_loads():
+    """Agenda should render the next 30 days view."""
+    client = app_module.app.test_client()
+    resp = client.get("/org/1/agenda")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    assert "Agenda" in body
+    assert "Month" in body and "Week" in body
+
+
+def test_day_view_loads():
+    """Day view should render a single selected date."""
+    client = app_module.app.test_client()
+    resp = client.get("/org/1/day?date=2026-12-25")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    assert "2026" in body
+    assert "Month" in body and "Agenda" in body
+
+
+if __name__ == "__main__":
+    tests = [
+        test_calendar_page_loads,
+        test_root_redirects_to_calendar,
+        test_api_task_get_returns_data,
+        test_api_task_post_save_works,
+        test_api_task_delete_works,
+        test_api_create_and_delete_full_cycle,
+        test_delete_nonexistent_task_returns_404,
+        test_save_nonexistent_task_returns_404,
+        test_health_endpoint,
+        test_monthly_calendar_renders_weekday_headers,
+        test_invalid_task_date_returns_400,
+        test_invalid_generate_week_start_returns_400,
+        test_best_time_must_be_unique_per_day,
+        test_social_profile_update,
+        test_metrics_page_includes_breakdowns,
+        test_knowledge_page_includes_full_crud_tabs,
+        test_dashboard_page_loads,
+        test_agenda_page_loads,
+        test_day_view_loads,
+    ]
+
+    passed = 0
+    failed = 0
+    for t in tests:
+        try:
+            t()
+            print(f"PASS: {t.__name__}")
+            passed += 1
+        except Exception as e:
+            print(f"FAIL: {t.__name__} — {e}")
+            failed += 1
+
+    print(f"\n{passed} passed, {failed} failed out of {len(tests)} tests.")
+    if failed:
+        sys.exit(1)

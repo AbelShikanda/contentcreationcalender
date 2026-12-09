@@ -1,0 +1,523 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div class="cal-nav">
+      <a href="{{ url_for('monthly_calendar', org_id=org_id, year=prev.year, month=prev.month) }}" class="btn btn-sm">‹</a>
+      <div style="display:flex;flex-direction:column;gap:2px;">
+        <h1 style="margin:0;font-size:1.35rem;">Content Calendar</h1>
+        <span style="font-size:0.85rem;color:#a1a1aa;">{{ month_name }} {{ year }}</span>
+      </div>
+      <a href="{{ url_for('monthly_calendar', org_id=org_id, year=next.year, month=next.month) }}" class="btn btn-sm">›</a>
+      <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" class="btn btn-sm">Today</a>
+      <div class="view-switch">
+        <span class="btn btn-sm" style="background:#1f3a5f;">Month</span>
+        <a href="{{ url_for('calendar', org_id=org_id) }}" class="btn btn-sm">Week</a>
+        <a href="{{ url_for('day_view', org_id=org_id) }}" class="btn btn-sm">Day</a>
+        <a href="{{ url_for('agenda', org_id=org_id) }}" class="btn btn-sm">Agenda</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="month-grid">
+    {% for w in DAYS_OF_WEEK %}
+    <div class="month-weekday">{{ w }}</div>
+    {% endfor %}
+
+    {% for week in weeks %}
+      {% for day in week %}
+        {% if day is none %}
+          <div class="month-day empty"></div>
+        {% else %}
+          {% set used_ids = day.used_ids %}
+          <div class="month-day {% if day.is_today %}today{% endif %}{% if day.iso < today.isoformat() %} past{% endif %}">
+            <span class="month-day-number">{{ day.date.day }}</span>
+            {% for task in day.tasks %}
+              <div class="month-task-wrap" style="position:relative;">
+                <button class="month-task status-{{ task.status }}{% if task.content and task.content != task.default_content %} has-content{% endif %}"
+                        data-id="{{ task.id }}"
+                        onclick="openTaskDrawer({{ task.id }})">
+                  <span class="task-dot"></span>
+                  <span class="task-label">{{ task.name }}</span>
+                </button>
+                <button class="month-task-remove" data-task-id="{{ task.id }}" title="Remove platform">×</button>
+              </div>
+            {% endfor %}
+            {% if day.iso >= today.isoformat() and used_ids|length < platforms|length %}
+              <div class="day-add">
+                <select class="add-platform-select">
+                  <option value="">+ Add platform</option>
+                  {% for p in platforms if p.id not in used_ids %}
+                  <option value="{{ p.id }}">{{ p.name }}</option>
+                  {% endfor %}
+                </select>
+                <button class="btn btn-sm add-btn" onclick="addTask('{{ day.iso }}', this)">Add</button>
+              </div>
+            {% endif %}
+
+            {% if day.total > 0 %}
+            <div class="day-progress">
+              <div class="day-progress-label" style="font-size:0.7rem;color:#a1a1aa;display:flex;justify-content:space-between;margin-bottom:2px;">
+                <span>Progress</span>
+                <span>{{ day.done }} / {{ day.total }}</span>
+              </div>
+              <div class="progress-bar">
+                <div class="progress-fill" style="width: {{ day.pct }}%;"></div>
+              </div>
+            </div>
+            {% endif %}
+          </div>
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+  </div>
+
+  <div class="cal-hint" style="margin-top:0.75rem;font-size:0.8rem;color:#a1a1aa;">
+    Click a platform task to open its details drawer. Use + Add platform to schedule, × to remove any task. Past dates are read-only in the drawer.
+  </div>
+</div>
+
+<!-- Task details drawer -->
+<div id="task-drawer" class="drawer" style="display:none;">
+  <div class="drawer-backdrop" onclick="closeTaskDrawer()"></div>
+  <div class="drawer-panel">
+    <div class="drawer-header">
+      <h3 id="drawer-title" style="margin:0;font-size:1.1rem;">Task details</h3>
+      <button class="btn btn-sm" onclick="closeTaskDrawer()" style="background:#4b5563;">× Close</button>
+    </div>
+    <div class="drawer-body">
+      <input type="hidden" id="drawer-id">
+
+      <div class="drawer-meta">
+        <span id="drawer-date" class="small"></span>
+        <span id="drawer-status" class="badge">pending</span>
+        <span id="drawer-tier" class="tier"></span>
+      </div>
+
+      <label style="display:block;font-size:0.8rem;color:#a1a1aa;margin-top:0.75rem;margin-bottom:0.25rem;">Platform</label>
+      <div id="drawer-platform" style="font-size:0.9rem;color:#e8e8ea;font-weight:600;margin-bottom:0.25rem;"></div>
+
+      <label style="display:block;font-size:0.8rem;color:#a1a1aa;margin-top:0.5rem;margin-bottom:0.25rem;">Format</label>
+      <div id="drawer-format" style="font-size:0.85rem;color:#a1a1aa;margin-bottom:0.25rem;"></div>
+
+      <label style="display:block;font-size:0.8rem;color:#a1a1aa;margin-top:0.5rem;margin-bottom:0.25rem;">Time (configurable)</label>
+      <input type="time" id="drawer-time" class="link-input" step="60">
+      <div class="field-hint">Each time can only be used once per day for this organization.</div>
+
+      <div class="field-header" style="margin-top:0.75rem;">
+        <label style="font-size:0.8rem;color:#a1a1aa;">Content</label>
+        <div class="field-actions">
+          <button type="button" class="btn btn-sm" onclick="copyDrawerContent()">Copy</button>
+          <button type="button" class="btn btn-sm" id="content-edit-btn" onclick="toggleContentEdit()">Edit</button>
+        </div>
+      </div>
+      <textarea id="drawer-content" class="content-input" rows="5" readonly></textarea>
+
+      <label style="display:block;font-size:0.8rem;color:#a1a1aa;margin-top:0.75rem;margin-bottom:0.25rem;">Link</label>
+      <input type="text" id="drawer-link" class="link-input" placeholder="https://...">
+
+      <label style="display:block;font-size:0.8rem;color:#a1a1aa;margin-top:0.75rem;margin-bottom:0.25rem;">Notes</label>
+      <textarea id="drawer-notes" class="content-input" rows="2"></textarea>
+
+      <!-- Generation preview -->
+      <div id="drawer-generation-preview" style="margin-top:0.75rem;padding:0.6rem;border:1px solid #374151;border-radius:6px;background:#0d0d0e;display:none;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.4rem;">
+          <span style="font-size:0.75rem;color:#6ea8fe;font-weight:600;">Generated draft (v<span id="gen-version">1</span>)</span>
+          <button class="btn btn-sm" style="font-size:0.7rem;padding:0.15rem 0.4rem;" onclick="applyGeneratedContent()">Apply to fields</button>
+        </div>
+        <div id="gen-warnings" style="font-size:0.7rem;color:#fca5a5;margin-bottom:0.4rem;"></div>
+        <div id="gen-content" style="font-size:0.8rem;color:#e8e8ea;white-space:pre-wrap;max-height:140px;overflow:auto;margin-bottom:0.4rem;"></div>
+        <div id="gen-meta" style="font-size:0.7rem;color:#a1a1aa;"></div>
+      </div>
+
+      <div class="drawer-actions" style="margin-top:0.9rem;display:flex;gap:0.5rem;flex-wrap:wrap;">
+        <button class="btn" id="generate-content-btn" style="background:#059669;" onclick="generateContent()">Generate Content</button>
+        <button class="btn" id="save-task-btn" onclick="saveTask()">Save changes</button>
+        <button class="btn btn-sm" style="background:#7f1d1d;" onclick="deleteFromDrawer()">Delete task</button>
+        <button class="btn btn-sm" style="background:#4b5563;" onclick="closeTaskDrawer()">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Delete confirmation modal -->
+<div id="delete-modal" class="modal" style="display:none;">
+  <div class="modal-backdrop" onclick="closeDeleteModal()"></div>
+  <div class="modal-panel">
+    <div class="modal-header">
+      <h3 style="margin:0;font-size:1.1rem;">Confirm Delete</h3>
+      <button class="btn btn-sm" onclick="closeDeleteModal()" style="background:#4b5563;">×</button>
+    </div>
+    <div class="modal-body">
+      <p id="delete-message" style="margin:0 0 1rem 0;">Are you sure you want to remove this platform task?</p>
+    </div>
+    <div class="modal-actions" style="display:flex;gap:0.5rem;justify-content:flex-end;">
+      <button class="btn btn-sm" style="background:#4b5563;" onclick="closeDeleteModal()">Cancel</button>
+      <button class="btn" id="modal-delete-btn" onclick="confirmDeleteFromModal()" style="background:#7f1d1d;">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Save failure modal -->
+<div id="save-error-modal" class="modal" style="display:none;">
+  <div class="modal-backdrop" onclick="closeSaveErrorModal()"></div>
+  <div class="modal-panel">
+    <div class="modal-header">
+      <h3 style="margin:0;font-size:1.1rem;">Save Failed</h3>
+      <button class="btn btn-sm" onclick="closeSaveErrorModal()" style="background:#4b5563;">×</button>
+    </div>
+    <div class="modal-body">
+      <p id="save-error-message" style="margin:0 0 1rem 0;"></p>
+    </div>
+    <div class="modal-actions" style="display:flex;justify-content:flex-end;">
+      <button class="btn" onclick="closeSaveErrorModal()">OK</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentTaskId = null;
+let pendingDeleteId = null;
+let generatedResult = null;
+let dayTaskTimes = [];
+const todayIso = new Date().toISOString().split('T')[0];
+
+function openTaskDrawer(taskId) {
+  currentTaskId = taskId;
+  fetch('/api/task/' + taskId)
+    .then(r => r.json())
+    .then(data => {
+      const isPast = data.task_date < todayIso;
+      document.getElementById('drawer-id').value = data.id;
+      document.getElementById('drawer-title').textContent = data.name || 'Task';
+      document.getElementById('drawer-date').textContent = data.task_date || '';
+      document.getElementById('drawer-platform').textContent = data.name || '';
+      document.getElementById('drawer-format').textContent = data.format || '';
+      document.getElementById('drawer-time').value = data.best_time || '';
+      document.getElementById('drawer-content').value = data.content || '';
+      document.getElementById('drawer-link').value = data.link || '';
+      document.getElementById('drawer-notes').value = data.notes || '';
+
+      const statusBadge = document.getElementById('drawer-status');
+      statusBadge.textContent = (data.status || 'pending');
+      statusBadge.className = 'badge status-' + (data.status || 'pending');
+
+      const tierBadge = document.getElementById('drawer-tier');
+      tierBadge.textContent = (data.tier || '').toUpperCase();
+      tierBadge.className = 'tier tier-' + (data.tier || '3');
+
+      // Past dates are read-only: disable inputs, hide save, lock status
+      const timeIn = document.getElementById('drawer-time');
+      const contentIn = document.getElementById('drawer-content');
+      const linkIn = document.getElementById('drawer-link');
+      const notesIn = document.getElementById('drawer-notes');
+      const saveBtn = document.getElementById('save-task-btn');
+      const generateBtn = document.getElementById('generate-content-btn');
+      const editBtn = document.getElementById('content-edit-btn');
+
+      setContentEditable(false);
+      if (isPast) {
+        timeIn.disabled = true; contentIn.disabled = true;
+        linkIn.disabled = true; notesIn.disabled = true;
+        statusBadge.style.cursor = 'default';
+        saveBtn.style.display = 'none';
+        generateBtn.style.display = 'none';
+        editBtn.style.display = 'none';
+        document.getElementById('drawer-title').textContent += ' (past — read only)';
+      } else {
+        timeIn.disabled = false; contentIn.disabled = false;
+        linkIn.disabled = false; notesIn.disabled = false;
+        statusBadge.style.cursor = 'pointer';
+        saveBtn.style.display = 'inline-block';
+        generateBtn.style.display = 'inline-block';
+        editBtn.style.display = 'inline-block';
+      }
+
+      dayTaskTimes = [];
+      fetch('/api/tasks?date=' + encodeURIComponent(data.task_date))
+        .then(r => r.json())
+        .then(rows => { if (Array.isArray(rows)) dayTaskTimes = rows; })
+        .catch(() => {});
+
+      document.getElementById('task-drawer').style.display = 'block';
+    })
+    .catch(() => showInfoModal('Failed to load task details'));
+}
+
+function closeTaskDrawer() {
+  document.getElementById('task-drawer').style.display = 'none';
+  currentTaskId = null;
+}
+
+let drawerContentEditing = false;
+function setContentEditable(editable) {
+  const ta = document.getElementById('drawer-content');
+  const btn = document.getElementById('content-edit-btn');
+  if (!ta || !btn) return;
+  drawerContentEditing = editable;
+  ta.readOnly = !editable;
+  btn.textContent = editable ? 'Done' : 'Edit';
+}
+
+function toggleContentEdit() {
+  setContentEditable(!drawerContentEditing);
+  if (drawerContentEditing) document.getElementById('drawer-content').focus();
+}
+
+function copyDrawerContent() {
+  const ta = document.getElementById('drawer-content');
+  const text = ta.value;
+  if (!text) {
+    showInfoModal('There is no content to copy yet.');
+    return;
+  }
+  const done = () => showInfoModal('Content copied to clipboard.');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => {
+      ta.select();
+      document.execCommand('copy');
+      done();
+    });
+  } else {
+    ta.select();
+    document.execCommand('copy');
+    done();
+  }
+}
+
+function saveTask() {
+  if (!currentTaskId) return;
+  const timeValue = document.getElementById('drawer-time').value;
+  if (timeValue) {
+    const clash = dayTaskTimes.find(t => t.id !== currentTaskId && t.best_time === timeValue);
+    if (clash) {
+      showSaveError('That time is already used by ' + (clash.platform || 'another task') + ' on this day.');
+      return;
+    }
+  }
+  const payload = {
+    status: document.getElementById('drawer-status').textContent.trim().toLowerCase(),
+    content: document.getElementById('drawer-content').value,
+    link: document.getElementById('drawer-link').value,
+    notes: document.getElementById('drawer-notes').value,
+    best_time: timeValue,
+  };
+  fetch('/api/task/' + currentTaskId, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  })
+    .then(r => r.json())
+    .then(data => {
+      if (data.ok) {
+        closeTaskDrawer();
+        location.reload();
+      } else {
+        showSaveError('Save failed: ' + (data.error || 'unknown'));
+      }
+    })
+    .catch(() => showSaveError('Failed to save task — server unreachable'));
+}
+
+// Clicking the status badge cycles it pending <-> done (not allowed for past dates)
+document.addEventListener('DOMContentLoaded', function() {
+  document.getElementById('task-drawer').addEventListener('click', function(e) {
+    if (e.target && e.target.id === 'drawer-status') {
+      e.stopPropagation();
+      if (e.target.style.cursor === 'default') return;
+      const cur = e.target.textContent.trim().toLowerCase();
+      const next = cur === 'done' ? 'pending' : 'done';
+      e.target.textContent = next;
+      e.target.className = 'badge status-' + next;
+    }
+  });
+
+  // Handle delete button clicks (× on task rows)
+  document.addEventListener('click', function(e) {
+    var btn = e.target.closest('.month-task-remove');
+    if (btn) {
+      e.stopPropagation();
+      var taskId = btn.getAttribute('data-task-id');
+      if (taskId) removeTask(taskId);
+    }
+  });
+});
+
+function addTask(dateStr, btn) {
+  if (dateStr < todayIso) {
+    return showInfoModal('Cannot add tasks to past dates.');
+  }
+  const select = btn.previousElementSibling;
+  const platformId = select.value;
+  if (!platformId) return showInfoModal('Select a platform from the dropdown');
+  fetch('/api/tasks', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({task_date: dateStr, platform_id: parseInt(platformId)})
+  })
+    .then(r => r.json())
+    .then(data => {
+      if (data.ok) {
+        location.reload();
+      } else if (data.error && data.error.includes('already exists')) {
+        showInfoModal('A task for this platform already exists on that day.');
+        location.reload();
+      } else {
+        showInfoModal('Failed to add: ' + (data.error || 'unknown'));
+      }
+    })
+    .catch(() => showInfoModal('Failed to add task — server unreachable'));
+}
+
+function removeTask(taskId) {
+  document.getElementById('delete-message').textContent = 'Are you sure you want to remove this platform task?';
+  document.getElementById('modal-delete-btn').setAttribute('data-task-id', taskId);
+  document.getElementById('delete-modal').style.display = 'block';
+}
+
+function deleteFromDrawer() {
+  if (!currentTaskId) return;
+  const id = currentTaskId;
+  closeTaskDrawer();
+  document.getElementById('delete-message').textContent = 'Are you sure you want to remove this platform task?';
+  document.getElementById('modal-delete-btn').setAttribute('data-task-id', id);
+  document.getElementById('delete-modal').style.display = 'block';
+}
+
+function confirmDeleteFromModal() {
+  var btn = document.getElementById('modal-delete-btn');
+  var id = btn.getAttribute('data-task-id');
+  if (!id) return;
+  closeDeleteModal();
+  btn.removeAttribute('data-task-id');
+  fetch('/api/task/' + id, { method: 'DELETE' })
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (data.ok) {
+        var removeBtn = document.querySelector('.month-task-remove[data-task-id="' + id + '"]');
+        if (removeBtn) {
+          var wrap = removeBtn.closest('.month-task-wrap');
+          if (wrap) { wrap.parentNode.removeChild(wrap); }
+          else { removeBtn.parentNode.removeChild(removeBtn); }
+        } else {
+          location.reload();
+        }
+      } else {
+        showSaveError('Delete failed: ' + (data.error || 'unknown'));
+      }
+    })
+    .catch(function(err) {
+      console.error('Delete request failed:', err);
+      showSaveError('Delete failed — server unreachable');
+    });
+}
+
+function closeDeleteModal() {
+  document.getElementById('delete-modal').style.display = 'none';
+  pendingDeleteId = null;
+}
+
+function showSaveError(message) {
+  document.getElementById('save-error-message').textContent = message;
+  document.getElementById('save-error-modal').querySelector('.modal-header h3').textContent = 'Save Failed';
+  document.getElementById('save-error-modal').style.display = 'block';
+}
+
+function closeSaveErrorModal() {
+  document.getElementById('save-error-modal').style.display = 'none';
+}
+
+function generateContent() {
+  if (!currentTaskId) return;
+  const btn = document.querySelector('.drawer-actions button[onclick="generateContent()"]');
+  const origText = btn.textContent;
+  btn.textContent = 'Generating...';
+  btn.disabled = true;
+  document.getElementById('drawer-generation-preview').style.display = 'none';
+  generatedResult = null;
+  fetch('/api/task/' + currentTaskId + '/generate', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({preference: 'balanced'}),
+  })
+    .then(r => r.json())
+    .then(data => {
+      btn.textContent = origText;
+      btn.disabled = false;
+      if (data.ok) {
+        generatedResult = data;
+        const content = data.content || {};
+        document.getElementById('gen-version').textContent = data.version || 1;
+        document.getElementById('gen-content').textContent = content.main_content || '';
+        document.getElementById('gen-warnings').textContent = (data.warnings && data.warnings.length)
+          ? 'Warnings: ' + data.warnings.join('; ')
+          : '';
+        document.getElementById('gen-meta').textContent = [
+          'Idea source: ' + (data.idea_source || '-'),
+          'Quality: ' + (data.quality_score || '-') + '/100'
+        ].join('  |  ');
+
+        // Auto-populate the task Content field with generated main_content
+        const ta = document.getElementById('drawer-content');
+        if (ta && content.main_content) {
+          ta.value = content.main_content;
+        }
+
+        // Populate supporting fields where available
+        const notesIn = document.getElementById('drawer-notes');
+        const linkIn = document.getElementById('drawer-link');
+        const extras = [];
+        if (content.hook) extras.push('Hook: ' + content.hook);
+        if (content.cta) extras.push('CTA: ' + content.cta);
+        if (content.hashtags) extras.push(content.hashtags);
+        if (content.media_concept) extras.push('Media: ' + content.media_concept);
+        if (content.source_references) extras.push('Sources: ' + content.source_references);
+        if (notesIn && extras.length) {
+          notesIn.value = (notesIn.value ? notesIn.value + '\n\n' : '') + extras.join('\n');
+        }
+
+        document.getElementById('drawer-generation-preview').style.display = 'block';
+      } else {
+        showSaveError('Generation failed: ' + (data.error || 'unknown'));
+      }
+    })
+    .catch(() => {
+      btn.textContent = origText;
+      btn.disabled = false;
+      showSaveError('Generation failed — server unreachable');
+    });
+}
+
+function applyGeneratedContent() {
+  if (!generatedResult) return;
+  const content = generatedResult.content || {};
+  const ta = document.getElementById('drawer-content');
+  if (ta && content.main_content) {
+    ta.value = content.main_content;
+  }
+  // Populate supporting fields where available
+  const linkIn = document.getElementById('drawer-link');
+  const notesIn = document.getElementById('drawer-notes');
+  const extras = [];
+  if (content.hook) extras.push('Hook: ' + content.hook);
+  if (content.cta) extras.push('CTA: ' + content.cta);
+  if (content.hashtags) extras.push(content.hashtags);
+  if (content.media_concept) extras.push('Media: ' + content.media_concept);
+  if (content.source_references) extras.push('Sources: ' + content.source_references);
+  if (notesIn) {
+    notesIn.value = (notesIn.value ? notesIn.value + '\n\n' : '') + extras.join('\n');
+  }
+  document.getElementById('drawer-generation-preview').style.display = 'none';
+  generatedResult = null;
+  showSaveError('Generated draft applied to Content/Notes fields. Review and click Save changes.');
+}
+
+function showInfoModal(message) {
+  document.getElementById('save-error-message').textContent = message;
+  document.getElementById('save-error-modal').style.display = 'block';
+  document.getElementById('save-error-modal').querySelector('.modal-header h3').textContent = 'Notice';
+}
+</script>
+{% endblock %}

@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h1>Metrics</h1>
+    <div class="today-chip">Progress across all tracked tasks and ideas</div>
+  </div>
+
+  <div class="metrics-grid">
+    <div class="metric-card">
+      <div class="metric-value">{{ total_tasks }}</div>
+      <div class="metric-label">Total Tasks</div>
+      <div class="metric-note">All scheduled tasks in this organization, including skipped ones.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ done_tasks }}</div>
+      <div class="metric-label">Completed</div>
+      <div class="metric-note">Tasks marked done. This is the numerator of the completion rate.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ pending_tasks }}</div>
+      <div class="metric-label">Pending</div>
+      <div class="metric-note">Tasks still waiting to be worked on.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ skip_tasks }}</div>
+      <div class="metric-label">Skipped</div>
+      <div class="metric-note">Tasks intentionally skipped. They stay in the total but not in pending.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ pct }}%</div>
+      <div class="metric-label">Completion Rate</div>
+      <div class="metric-note">Completed divided by total tasks. {{ done_tasks }} of {{ total_tasks }}.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ total_ideas }}</div>
+      <div class="metric-label">Ideas Captured</div>
+      <div class="metric-note">Every idea saved in this organization, at any stage.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ published_ideas }}</div>
+      <div class="metric-label">Ideas Published</div>
+      <div class="metric-note">Ideas whose status is published.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ overdue_pending }}</div>
+      <div class="metric-label">Overdue Pending</div>
+      <div class="metric-note">Pending tasks dated before today. These need attention first.</div>
+    </div>
+  </div>
+</div>
+
+<div class="card" style="margin-top:1rem;">
+  <div class="card-header">
+    <h2 style="font-size:1.05rem;margin:0;">Today &amp; the next 7 days</h2>
+  </div>
+  <div class="metrics-grid">
+    <div class="metric-card">
+      <div class="metric-value">{{ today_tasks }}</div>
+      <div class="metric-label">Tasks Today</div>
+      <div class="metric-note">{{ today_done }} completed so far.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ upcoming_7 }}</div>
+      <div class="metric-label">Next 7 Days</div>
+      <div class="metric-note">Scheduled tasks from today through the next week.</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ (today_done / today_tasks * 100) | round(0) | int if today_tasks else 0 }}%</div>
+      <div class="metric-label">Today's Progress</div>
+      <div class="metric-note">Completed tasks today divided by tasks scheduled today.</div>
+    </div>
+  </div>
+</div>
+
+<div class="split-grid" style="margin-top:1rem;">
+  <div class="card">
+    <div class="card-header">
+      <h2 style="font-size:1.05rem;margin:0;">By platform</h2>
+    </div>
+    {% for row in by_platform %}
+    <div class="bar-row">
+      <div class="bar-top">
+        <span class="bar-name">{{ row.name }}</span>
+        <span class="bar-value">{{ row.done }}/{{ row.total }} · {{ row.pct }}%</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill green" style="width: {{ row.pct }}%;"></div></div>
+    </div>
+    {% else %}
+    <p class="muted">No tasks yet. Generate a schedule to see platform progress.</p>
+    {% endfor %}
+    <p class="metric-note">Each bar shows completed tasks over total tasks for that platform.</p>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 style="font-size:1.05rem;margin:0;">Last 7 days</h2>
+    </div>
+    {% for day in last7 %}
+    <div class="bar-row">
+      <div class="bar-top">
+        <span class="bar-name">{{ day.label }} <span class="muted">{{ day.date }}</span></span>
+        <span class="bar-value">{{ day.done }}/{{ day.total }}</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" style="width: {{ day.pct }}%;"></div></div>
+    </div>
+    {% endfor %}
+    <p class="metric-note">Daily completion for the last seven days. Empty days show 0/0.</p>
+  </div>
+</div>
+
+<div class="split-grid" style="margin-top:1rem;">
+  <div class="card">
+    <div class="card-header">
+      <h2 style="font-size:1.05rem;margin:0;">Task status mix</h2>
+    </div>
+    <ul class="data-list">
+      {% for row in by_status %}
+      <li>
+        <span class="dl-main"><span class="pill {{ 'green' if row.status == 'done' else ('amber' if row.status == 'pending' else '') }}">{{ row.status }}</span></span>
+        <span class="dl-meta">{{ row.total }} task{{ '' if row.total == 1 else 's' }}</span>
+      </li>
+      {% else %}
+      <li><span class="muted">No tasks yet.</span></li>
+      {% endfor %}
+    </ul>
+    <p class="metric-note">Counts split by task status. Pending + done + skipped equals total tasks.</p>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 style="font-size:1.05rem;margin:0;">Idea pipeline</h2>
+    </div>
+    <ul class="data-list">
+      {% for row in ideas_by_status %}
+      <li>
+        <span class="dl-main"><span class="pill blue">{{ row.status }}</span></span>
+        <span class="dl-meta">{{ row.total }} idea{{ '' if row.total == 1 else 's' }}</span>
+      </li>
+      {% else %}
+      <li><span class="muted">No ideas captured yet.</span></li>
+      {% endfor %}
+    </ul>
+    <p class="metric-note">Ideas grouped by workflow status, from captured to published.</p>
+  </div>
+</div>
+
+<div class="split-grid" style="margin-top:1rem;">
+  <div class="card">
+    <div class="card-header">
+      <h2 style="font-size:1.05rem;margin:0;">Next up</h2>
+    </div>
+    <ul class="data-list">
+      {% for t in upcoming_tasks %}
+      <li>
+        <span class="dl-main">{{ t.platform }} <span class="muted">· {{ t.task_date }}</span></span>
+        <span class="dl-meta">{{ t.best_time or '—' }} · {{ t.status }}</span>
+      </li>
+      {% else %}
+      <li><span class="muted">Nothing scheduled. Generate a week from the Scheduler.</span></li>
+      {% endfor %}
+    </ul>
+    <p class="metric-note">The next eight tasks that are not marked done.</p>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 style="font-size:1.05rem;margin:0;">Recently completed</h2>
+    </div>
+    <ul class="data-list">
+      {% for t in recent_done %}
+      <li>
+        <span class="dl-main">{{ t.platform }} <span class="muted">· {{ t.task_date }}</span></span>
+        <span class="dl-meta"><span class="pill green">done</span></span>
+      </li>
+      {% else %}
+      <li><span class="muted">No completed tasks yet.</span></li>
+      {% endfor %}
+    </ul>
+    <p class="metric-note">The eight most recent completed tasks.</p>
+  </div>
+</div>
+{% endblock %}

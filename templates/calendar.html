@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h1>Weekly Calendar</h1>
+    <div class="today-chip">Week starting: <strong>{{ week_start }}</strong></div>
+  </div>
+
+  <div class="week-grid">
+    {% for d in days %}
+    <div class="day-col">
+      <div class="day-header">{{ d.label }}</div>
+      <ul class="day-tasks">
+        {% for t in d.tasks %}
+        <li class="day-task tier-{{ t.tier|lower }}{% if t.content and t.content != t.default_content %} has-content{% endif %}">
+          <span class="badge badge-{{ t.status }}">{{ t.status }}</span>
+          <strong>{{ t.name }}</strong><br>
+          <span class="small">{{ t.format }}</span>
+          {% if t.content and t.content != t.default_content %}
+          <span class="has-content-dot" title="Customized / generated content"></span>
+          {% endif %}
+        </li>
+        {% else %}
+        <li class="day-task empty">No tasks</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

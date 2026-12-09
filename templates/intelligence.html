@@ -1,0 +1,342 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h1>Company Intelligence</h1>
+    <div class="today-chip">Global developments relevant to <strong>{{ current_org.name }}</strong></div>
+  </div>
+
+  <div class="metrics-grid" style="margin-bottom:1rem;">
+    <div class="metric-card">
+      <div class="metric-value">{{ total }}</div>
+      <div class="metric-label">Total Matches</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ high }}</div>
+      <div class="metric-label">High Relevance</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ medium }}</div>
+      <div class="metric-label">Medium Relevance</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">{{ pending }}</div>
+      <div class="metric-label">Awaiting Review</div>
+    </div>
+  </div>
+
+  <div class="form-row" style="margin-bottom:1rem;">
+    <button class="btn" onclick="runMatching(event)">Run Relevance Matching</button>
+    <button class="btn" style="background:#4b5563;" onclick="collectIntelligence()">Collect Intelligence</button>
+    <span id="collect-status" style="font-size:0.8rem;color:#a1a1aa;margin-left:0.75rem;"></span>
+  </div>
+
+  {% if matches|length == 0 %}
+  <div class="card" style="padding:1.5rem;text-align:center;color:#a1a1aa;">
+    <p>No intelligence matches yet.</p>
+    <p class="small">Collect global developments and run relevance matching to see relevant developments for this organization.</p>
+  </div>
+  {% else %}
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Title</th>
+        <th>Score</th>
+        <th>Level</th>
+        <th>Category</th>
+        <th>Source</th>
+        <th>Published</th>
+        <th>Review</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for m in matches %}
+      <tr id="match-row-{{ m.id }}">
+        <td>
+          <strong>{{ m.title }}</strong><br>
+          <span class="small">{{ (m.description or '')[:160] }}</span>
+        </td>
+        <td>{{ "%.0f"|format(m.relevance_score or 0) }}</td>
+        <td><span class="badge status-{{ m.relevance_level }}">{{ m.relevance_level }}</span></td>
+        <td>{{ m.category }}</td>
+        <td>{{ m.source_name }}</td>
+        <td class="small">{{ m.published_at }}</td>
+        <td><span class="badge" id="review-{{ m.id }}">{{ m.review_status }}</span></td>
+        <td>
+          <div class="row-actions">
+            <button class="btn btn-sm" onclick="openAcceptModal({{ m.id }}, event)" data-match-title="{{ m.title | e }}" style="background:#1f3a5f;">Schedule</button>
+            <button class="btn btn-sm" onclick="acceptMatch({{ m.id }})" style="background:#059669;">Accept</button>
+            <button class="btn btn-sm" onclick="rejectMatch({{ m.id }})" style="background:#7f1d1d;">Reject</button>
+            <button class="btn btn-sm" onclick="createIdeaFromMatch({{ m.id }})" style="background:#4b5563;">Idea</button>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+
+<!-- Accept-to-task modal -->
+<div id="accept-modal" class="modal" style="display:none;">
+  <div class="modal-backdrop" onclick="closeAcceptModal()"></div>
+  <div class="modal-panel">
+    <div class="modal-header">
+      <h3 style="margin:0;font-size:1.1rem;">Schedule as Task</h3>
+      <button class="btn btn-sm" onclick="closeAcceptModal()" style="background:#4b5563;">×</button>
+    </div>
+    <div class="modal-body" style="padding:1rem;">
+      <p id="accept-match-title" style="margin:0 0 1rem 0;font-size:0.9rem;color:#e8e8ea;"></p>
+      <div class="form-row" style="margin-bottom:0.75rem;">
+        <label style="font-size:0.8rem;color:#a1a1aa;display:block;margin-bottom:0.25rem;">Date</label>
+        <input type="date" id="accept-date">
+      </div>
+      <div class="form-row" style="margin-bottom:0.75rem;">
+        <label style="font-size:0.8rem;color:#a1a1aa;display:block;margin-bottom:0.25rem;">Platform</label>
+        <select id="accept-platform" style="width:100%;padding:0.4rem 0.6rem;border:1px solid #374151;border-radius:6px;background:#111113;color:#e8e8ea;">
+          <option value="">Select platform</option>
+        </select>
+      </div>
+      <div id="accept-msg" style="font-size:0.75rem;color:#a1a1aa;margin-bottom:0.5rem;"></div>
+    </div>
+    <div class="modal-actions" style="display:flex;gap:0.5rem;justify-content:flex-end;">
+      <button class="btn btn-sm" style="background:#4b5563;" onclick="closeAcceptModal()">Cancel</button>
+      <button class="btn" id="accept-create-btn" onclick="createTaskFromMatch()" style="background:#059669;">Create Task</button>
+    </div>
+  </div>
+</div>
+
+<div id="intel-message" style="margin-top:1rem;"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let acceptMatchId = null;
+let acceptMatchTitle = null;
+
+document.addEventListener('DOMContentLoaded', function() {
+  loadPlatforms();
+});
+
+function loadPlatforms() {
+  fetch('/api/orgs/{{ org_id }}/platforms')
+    .then(r => r.json())
+    .then(data => {
+      const sel = document.getElementById('accept-platform');
+      // platforms is rendered server-side; this endpoint returns platform list for the org
+      if (data && Array.isArray(data)) {
+        data.forEach(p => {
+          const o = document.createElement('option');
+          o.value = p.id;
+          o.textContent = p.name;
+          sel.appendChild(o);
+        });
+      }
+    });
+}
+
+function runMatching(evt) {
+  const e = evt || window.event;
+  const btn = e && e.target ? e.target : null;
+  const orig = btn ? btn.textContent : 'Run Relevance Matching';
+  if (btn) { btn.textContent = 'Matching...'; btn.disabled = true; }
+  fetch('/api/orgs/{{ org_id }}/intelligence/match', { method: 'POST' })
+    .then(r => r.json())
+    .then(data => {
+      if (btn) { btn.textContent = orig; btn.disabled = false; }
+      if (data.ok) {
+        showMsg('Matched ' + data.matched + ' developments.', '#059669');
+        setTimeout(() => location.reload(), 600);
+      } else {
+        showMsg('Matching failed: ' + (data.error || 'unknown'), '#7f1d1d');
+      }
+    })
+    .catch(() => {
+      if (btn) { btn.textContent = orig; btn.disabled = false; }
+      showMsg('Matching failed — server unreachable', '#7f1d1d');
+    });
+}
+
+function collectIntelligence() {
+  const span = document.getElementById('collect-status');
+  span.textContent = 'Collecting...';
+  fetch('/api/intelligence/collect', { method: 'POST' })
+    .then(r => r.json())
+    .then(data => {
+      span.textContent = 'Collected ' + data.inserted + ' new items (' + data.errors + ' errors)';
+      span.style.color = data.errors ? '#fca5a5' : '#059669';
+    })
+    .catch(() => { span.textContent = 'Collection failed'; span.style.color = '#7f1d1d'; });
+}
+
+function acceptMatch(matchId) {
+  fetch('/api/matches/' + matchId + '/review', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ review_status: 'accepted' }),
+  })
+    .then(r => r.json())
+    .then(data => {
+      if (data.ok) {
+        location.href = '/org/{{ org_id }}/monthly-calendar';
+      } else {
+        showMsg('Could not accept: ' + (data.error || 'unknown'), '#7f1d1d');
+      }
+    })
+    .catch(() => showMsg('Could not accept — server unreachable', '#7f1d1d'));
+}
+
+function rejectMatch(matchId) {
+  fetch('/api/matches/' + matchId + '/review', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ review_status: 'rejected' }),
+  })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.ok) {
+        showMsg('Could not reject: ' + (data.error || 'unknown'), '#7f1d1d');
+        return;
+      }
+      const badge = document.getElementById('review-' + matchId);
+      if (badge) {
+        badge.textContent = 'rejected';
+        badge.className = 'badge status-skip';
+      }
+      const row = document.getElementById('match-row-' + matchId);
+      if (row) row.style.opacity = '0.55';
+      showMsg('Marked as rejected.', '#fca5a5');
+    })
+    .catch(() => showMsg('Could not reject — server unreachable', '#7f1d1d'));
+}
+
+function openAcceptModal(matchId, event) {
+  const btn = event && event.currentTarget ? event.currentTarget : null;
+  const title = btn ? btn.dataset.matchTitle : '';
+  acceptMatchId = matchId;
+  acceptMatchTitle = title;
+  document.getElementById('accept-match-title').textContent = title || 'Selected development';
+  document.getElementById('accept-date').value = '';
+  document.getElementById('accept-platform').value = '';
+  document.getElementById('accept-msg').textContent = '';
+  document.getElementById('accept-modal').style.display = 'block';
+}
+
+function closeAcceptModal() {
+  document.getElementById('accept-modal').style.display = 'none';
+  acceptMatchId = null;
+  acceptMatchTitle = null;
+}
+
+function createTaskFromMatch() {
+  if (!acceptMatchId) return;
+  const date = document.getElementById('accept-date').value;
+  const platformId = document.getElementById('accept-platform').value;
+  if (!date || !platformId) {
+    document.getElementById('accept-msg').textContent = 'Please select both date and platform.';
+    return;
+  }
+  const btn = document.getElementById('accept-create-btn');
+  const orig = btn.textContent;
+  btn.textContent = 'Creating...';
+  btn.disabled = true;
+  // Mark match as accepted
+  fetch('/api/matches/' + acceptMatchId + '/review', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ review_status: 'accepted' }),
+  })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.ok) throw new Error(data.error || 'accept failed');
+      // Create the daily task
+      return fetch('/api/tasks', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ task_date: date, platform_id: parseInt(platformId) }),
+      });
+    })
+    .then(r => {
+      if (!r.ok) {
+        // 409 conflict: task already exists. Return parsed body to reuse existing task id.
+        return r.json().then(data => {
+          throw { alreadyExists: true, taskId: data.id, error: data.error };
+        });
+      }
+      return r.json();
+    })
+    .then(data => {
+      if (!data.ok) throw new Error(data.error || 'task creation failed');
+      const newTaskId = data.id;
+      btn.textContent = 'Generating content...';
+      // Generate AI content for the new task
+      return fetch('/api/task/' + newTaskId + '/generate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ preference: 'balanced', idea_title: acceptMatchTitle || '' }),
+      })
+        .then(r => r.json())
+        .then(genData => {
+          if (!genData.ok || !genData.content) throw new Error(genData.error || 'generation failed');
+          const mainContent = genData.content.main_content || '';
+          // Apply generated content back to the task
+          return fetch('/api/task/' + newTaskId, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ content: mainContent }),
+          })
+            .then(r => r.json())
+            .then(saveData => {
+              if (!saveData.ok) throw new Error(saveData.error || 'save failed');
+              return newTaskId;
+            });
+        })
+        .then(() => {
+          closeAcceptModal();
+          showMsg('Task created with AI-generated content for ' + date + '. Opening dashboard...', '#059669');
+          setTimeout(() => { location.href = '/org/{{ org_id }}/monthly-calendar'; }, 800);
+        });
+    })
+    .catch(err => {
+      btn.textContent = orig;
+      btn.disabled = false;
+      if (err && err.alreadyExists) {
+        closeAcceptModal();
+        showMsg('Task already exists for ' + date + '. Open it from the calendar drawer.', '#fca5a5');
+        setTimeout(() => { location.href = '/org/{{ org_id }}/monthly-calendar'; }, 800);
+      } else if (err && err.message === 'task creation failed') {
+        closeAcceptModal();
+        showMsg('Failed to create task: ' + (err.error || 'unknown'), '#7f1d1d');
+      } else {
+        closeAcceptModal();
+        showMsg('Task created but content generation failed. Open drawer to generate manually.', '#fca5a5');
+        setTimeout(() => { location.href = '/org/{{ org_id }}/monthly-calendar'; }, 1200);
+      }
+    });
+}
+
+function createIdeaFromMatch(matchId) {
+  fetch('/api/matches/' + matchId + '/create-idea', { method: 'POST' })
+    .then(r => r.json())
+    .then(data => {
+      if (data.ok) {
+        showMsg('Content idea created. Opening Ideas...', '#059669');
+        setTimeout(() => { location.href = '/org/{{ org_id }}/ideas'; }, 600);
+      } else {
+        showMsg('Could not create idea: ' + (data.error || 'unknown'), '#7f1d1d');
+      }
+    });
+}
+
+function showMsg(msg, color) {
+  const el = document.getElementById('intel-message');
+  el.textContent = msg;
+  el.style.color = color;
+  el.style.padding = '0.5rem';
+  el.style.borderRadius = '6px';
+  el.style.background = color === '#059669' ? '#14532d' : '#3f1212';
+  setTimeout(() => { el.textContent = ''; }, 4000);
+}
+</script>
+{% endblock %}

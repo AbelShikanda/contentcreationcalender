@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h1 style="margin:0;font-size:1.35rem;">Agenda</h1>
+      <span class="small">{{ range_start.strftime('%d %b') }} – {{ range_end.strftime('%d %b %Y') }} &bull; 30 days</span>
+    </div>
+    <div class="view-switch">
+      <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" class="btn btn-sm">Month</a>
+      <a href="{{ url_for('calendar', org_id=org_id) }}" class="btn btn-sm">Week</a>
+      <a href="{{ url_for('day_view', org_id=org_id) }}" class="btn btn-sm">Day</a>
+      <span class="btn btn-sm" style="background:#1f3a5f;">Agenda</span>
+    </div>
+  </div>
+
+  {% if days %}
+    {% for day in days %}
+    <div class="agenda-day">
+      <div class="agenda-day-head">
+        <span>{{ day.label }}</span>
+        <span class="muted">{{ day.tasks|length }} task{{ '' if day.tasks|length == 1 else 's' }}</span>
+      </div>
+      <ul class="task-feed">
+        {% for t in day.tasks %}
+        <li class="task-feed-row">
+          <span class="feed-time">{{ t.best_time or '—' }}</span>
+          <span class="feed-body">
+            <span class="feed-title">{{ t.name }} <span class="tier tier-{{ t.tier }}">Tier {{ t.tier }}</span></span>
+            <span class="feed-sub">{{ (t.content or t.format or '')[:140] }}</span>
+          </span>
+          <span class="pill {{ 'green' if t.status == 'done' else ('amber' if t.status == 'pending' else '') }}">{{ t.status }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+  {% else %}
+  <div class="empty-state">
+    <p>Nothing scheduled in the next 30 days.</p>
+    <a href="{{ url_for('scheduler', org_id=org_id) }}" class="btn btn-sm">Generate a schedule</a>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

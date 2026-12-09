@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h1>Platforms</h1>
+    <div class="today-chip">Toggle active status to include/exclude from daily checklist</div>
+  </div>
+
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Platform</th>
+        <th>Format</th>
+        <th>Frequency</th>
+        <th>Best Time</th>
+        <th>Tier</th>
+        <th>Active</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in platforms %}
+      <tr>
+        <td><strong>{{ p.name }}</strong></td>
+        <td class="small">{{ p.format }}</td>
+        <td><span class="badge">{{ p.frequency }}</span></td>
+        <td>{{ p.best_time }}</td>
+        <td><span class="tier {{ p.tier.lower().replace(' ', '-') }}">{{ p.tier }}</span></td>
+        <td>
+          <button class="btn btn-sm btn-toggle-platform" data-id="{{ p.id }}" data-active="{{ p.active }}">
+            {{ 'Active' if p.active else 'Inactive' }}
+          </button>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll('.btn-toggle-platform').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.id;
+    fetch('/api/platforms/' + id + '/toggle', { method: 'POST' })
+      .then(r => r.json())
+      .then(d => {
+        btn.textContent = d.active ? 'Active' : 'Inactive';
+        btn.dataset.active = d.active;
+        location.reload();
+      });
+  });
+});
+</script>
+{% endblock %}

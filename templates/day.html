@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div class="cal-nav" style="margin:0;">
+      <a href="{{ url_for('day_view', org_id=org_id, date=prev_day.isoformat()) }}" class="btn btn-sm">‹</a>
+      <div>
+        <h1 style="margin:0;font-size:1.35rem;">{{ selected.strftime('%A, %d %B %Y') }}</h1>
+        <span class="small">{{ done }}/{{ tasks|length }} done &bull; {{ pct }}%</span>
+      </div>
+      <a href="{{ url_for('day_view', org_id=org_id, date=next_day.isoformat()) }}" class="btn btn-sm">›</a>
+      <a href="{{ url_for('day_view', org_id=org_id, date=today.isoformat()) }}" class="btn btn-sm">Today</a>
+      <div class="view-switch">
+        <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" class="btn btn-sm">Month</a>
+        <a href="{{ url_for('calendar', org_id=org_id) }}" class="btn btn-sm">Week</a>
+        <span class="btn btn-sm" style="background:#1f3a5f;">Day</span>
+        <a href="{{ url_for('agenda', org_id=org_id) }}" class="btn btn-sm">Agenda</a>
+      </div>
+    </div>
+  </div>
+
+  {% if tasks %}
+  <ul class="task-feed">
+    {% for t in tasks %}
+    <li class="task-feed-row">
+      <span class="feed-time">{{ t.best_time or '—' }}</span>
+      <span class="feed-body">
+        <span class="feed-title">{{ t.name }} <span class="tier tier-{{ t.tier }}">Tier {{ t.tier }}</span></span>
+        <span class="feed-sub">{{ (t.content or t.format or '')[:180] }}</span>
+        {% if t.link %}<a href="{{ t.link }}" target="_blank" rel="noopener" class="small">Open link</a>{% endif %}
+      </span>
+      <span class="pill {{ 'green' if t.status == 'done' else ('amber' if t.status == 'pending' else '') }}">{{ t.status }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="empty-state">
+    <p>No tasks scheduled for this day.</p>
+    <a href="{{ url_for('scheduler', org_id=org_id) }}" class="btn btn-sm">Generate a schedule</a>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

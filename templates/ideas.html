@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <h1>Content Ideas</h1>
+    <div class="today-chip">Capture source ideas; each becomes daily posts across platforms</div>
+  </div>
+
+  <div class="form-row">
+    <input type="text" id="idea-title" placeholder="New idea title...">
+    <select id="idea-pillar">
+      <option value="">Pillar (optional)</option>
+      <option>Build in public</option>
+      <option>Code snippets</option>
+      <option>Architecture decisions</option>
+      <option>Case studies</option>
+      <option>Tooling & stack</option>
+      <option>Career & hiring</option>
+    </select>
+    <button class="btn" id="add-idea">Add Idea</button>
+  </div>
+
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Title</th>
+        <th>Pillar</th>
+        <th>Status</th>
+        <th>Source Date</th>
+        <th>Published</th>
+        <th>Notes</th>
+        <th>Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for i in ideas %}
+      <tr>
+        <td><strong>{{ i.title }}</strong></td>
+        <td class="small">{{ i.pillar or '-' }}</td>
+        <td>
+          <select class="idea-status" data-id="{{ i.id }}">
+            <option value="idea" {{ 'selected' if i.status=='idea' else '' }}>Idea</option>
+            <option value="in-progress" {{ 'selected' if i.status=='in-progress' else '' }}>In Progress</option>
+            <option value="published" {{ 'selected' if i.status=='published' else '' }}>Published</option>
+            <option value="archived" {{ 'selected' if i.status=='archived' else '' }}>Archived</option>
+          </select>
+        </td>
+        <td>{{ i.source_date }}</td>
+        <td>{{ i.published_date or '-' }}</td>
+        <td><input type="text" class="idea-notes" data-id="{{ i.id }}" value="{{ i.notes or '' }}" placeholder="notes..."></td>
+        <td></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById('add-idea').addEventListener('click', () => {
+  const title = document.getElementById('idea-title').value.trim();
+  const pillar = document.getElementById('idea-pillar').value;
+  if (!title) return alert('Enter a title');
+  fetch('/api/ideas', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ title, pillar })
+  }).then(r => r.json()).then(d => {
+    if (d.ok) location.reload();
+  });
+});
+document.querySelectorAll('.idea-status').forEach(sel => {
+  sel.addEventListener('change', () => {
+    const id = sel.dataset.id;
+    fetch('/api/ideas/' + id, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ status: sel.value })
+    });
+  });
+});
+document.querySelectorAll('.idea-notes').forEach(inp => {
+  inp.addEventListener('change', () => {
+    const id = inp.dataset.id;
+    fetch('/api/ideas/' + id, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ notes: inp.value })
+    });
+  });
+});
+</script>
+{% endblock %}
