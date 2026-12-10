@@ -1,342 +1,183 @@
 {% extends "base.html" %}
+{% block body_class %}workspace-page intel-page{% endblock %}
 {% block content %}
-<div class="card">
-  <div class="card-header">
-    <h1>Company Intelligence</h1>
-    <div class="today-chip">Global developments relevant to <strong>{{ current_org.name }}</strong></div>
-  </div>
+<div class="ws-shell intel-shell" id="intel-app">
+  <header class="ws-hero">
+    <div class="ws-hero-copy">
+      <span class="ws-eyebrow"><span class="ws-live-dot"></span> Intelligence desk</span>
+      <div class="ws-title-row">
+        <h1>Market intelligence</h1>
+        <span class="ws-title-chip">{{ current_org.name }}</span>
+      </div>
+      <p>Scan the developments that matter, understand why they matter, and turn the strongest signals into publishable ideas.</p>
+    </div>
+    <div class="ws-hero-actions">
+      <label class="ws-search" for="intel-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+        <input type="search" id="intel-search" placeholder="Search signals or sources" autocomplete="off">
+      </label>
+      <select class="ws-select" id="intel-topic-filter" aria-label="Filter by watch topic">
+        <option value="">All watch topics</option>
+        {% for topic in watch_topics %}
+        <option value="{{ topic.topic }}">{{ topic.topic }}</option>
+        {% endfor %}
+      </select>
+      <select class="ws-select" id="intel-range" aria-label="Filter by date">
+        <option value="all">Any date</option>
+        <option value="7">Last 7 days</option>
+        <option value="30">Last 30 days</option>
+        <option value="90">Last 90 days</option>
+      </select>
+      <button type="button" class="ws-btn" id="intel-match">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg>
+        Run matching
+      </button>
+      <button type="button" class="ws-btn ws-btn-primary" id="intel-collect">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+        Collect signals
+      </button>
+    </div>
+  </header>
 
-  <div class="metrics-grid" style="margin-bottom:1rem;">
-    <div class="metric-card">
-      <div class="metric-value">{{ total }}</div>
-      <div class="metric-label">Total Matches</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ high }}</div>
-      <div class="metric-label">High Relevance</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ medium }}</div>
-      <div class="metric-label">Medium Relevance</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ pending }}</div>
-      <div class="metric-label">Awaiting Review</div>
-    </div>
-  </div>
+  <section class="ws-metrics" aria-label="Intelligence metrics">
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-slate">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5M4 19h16"/><path d="m7 14 3-3 3 2 5-6"/></svg>
+      </span>
+      <div><span class="ws-metric-label">Total signals</span><strong id="metric-total">{{ metrics.total }}</strong><small>Active matches in this workspace</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-violet">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.4l6.1-.9Z"/></svg>
+      </span>
+      <div><span class="ws-metric-label">High relevance</span><strong id="metric-high">{{ metrics.high }}</strong><small>Strong fit with your strategy</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-amber">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      </span>
+      <div><span class="ws-metric-label">Needs review</span><strong id="metric-pending">{{ metrics.pending }}</strong><small>Waiting for a decision</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-cyan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12a2 2 0 0 1 2 2v14l-8-4-8 4V6a2 2 0 0 1 2-2Z"/></svg>
+      </span>
+      <div><span class="ws-metric-label">Saved signals</span><strong id="metric-saved">{{ metrics.saved }}</strong><small>Kept for follow-up</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-green">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2Z"/></svg>
+      </span>
+      <div><span class="ws-metric-label">Turned into ideas</span><strong id="metric-converted">{{ metrics.converted }}</strong><small>Ideas traced to a signal</small></div>
+    </article>
+  </section>
 
-  <div class="form-row" style="margin-bottom:1rem;">
-    <button class="btn" onclick="runMatching(event)">Run Relevance Matching</button>
-    <button class="btn" style="background:#4b5563;" onclick="collectIntelligence()">Collect Intelligence</button>
-    <span id="collect-status" style="font-size:0.8rem;color:#a1a1aa;margin-left:0.75rem;"></span>
-  </div>
-
-  {% if matches|length == 0 %}
-  <div class="card" style="padding:1.5rem;text-align:center;color:#a1a1aa;">
-    <p>No intelligence matches yet.</p>
-    <p class="small">Collect global developments and run relevance matching to see relevant developments for this organization.</p>
-  </div>
-  {% else %}
-  <table class="table">
-    <thead>
-      <tr>
-        <th>Title</th>
-        <th>Score</th>
-        <th>Level</th>
-        <th>Category</th>
-        <th>Source</th>
-        <th>Published</th>
-        <th>Review</th>
-        <th>Actions</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for m in matches %}
-      <tr id="match-row-{{ m.id }}">
-        <td>
-          <strong>{{ m.title }}</strong><br>
-          <span class="small">{{ (m.description or '')[:160] }}</span>
-        </td>
-        <td>{{ "%.0f"|format(m.relevance_score or 0) }}</td>
-        <td><span class="badge status-{{ m.relevance_level }}">{{ m.relevance_level }}</span></td>
-        <td>{{ m.category }}</td>
-        <td>{{ m.source_name }}</td>
-        <td class="small">{{ m.published_at }}</td>
-        <td><span class="badge" id="review-{{ m.id }}">{{ m.review_status }}</span></td>
-        <td>
-          <div class="row-actions">
-            <button class="btn btn-sm" onclick="openAcceptModal({{ m.id }}, event)" data-match-title="{{ m.title | e }}" style="background:#1f3a5f;">Schedule</button>
-            <button class="btn btn-sm" onclick="acceptMatch({{ m.id }})" style="background:#059669;">Accept</button>
-            <button class="btn btn-sm" onclick="rejectMatch({{ m.id }})" style="background:#7f1d1d;">Reject</button>
-            <button class="btn btn-sm" onclick="createIdeaFromMatch({{ m.id }})" style="background:#4b5563;">Idea</button>
+  <div class="ws-layout">
+    <section class="ws-main" aria-label="Intelligence feed">
+      <div class="ws-panel ws-feed-panel">
+        <div class="ws-panel-head">
+          <div class="ws-tabs" role="tablist" aria-label="Signal views">
+            <button type="button" class="ws-tab active" data-tab="all" role="tab" aria-selected="true">All signals <span data-count="all">{{ metrics.total }}</span></button>
+            <button type="button" class="ws-tab" data-tab="high" role="tab" aria-selected="false">High relevance <span data-count="high">{{ metrics.high }}</span></button>
+            <button type="button" class="ws-tab" data-tab="opportunity" role="tab" aria-selected="false">Opportunities <span data-count="opportunity">{{ metrics.converted }}</span></button>
+            <button type="button" class="ws-tab" data-tab="saved" role="tab" aria-selected="false">Saved <span data-count="saved">{{ metrics.saved }}</span></button>
+            <button type="button" class="ws-tab" data-tab="reviewed" role="tab" aria-selected="false">Reviewed <span data-count="reviewed">0</span></button>
+            <button type="button" class="ws-tab" data-tab="dismissed" role="tab" aria-selected="false">Dismissed <span data-count="dismissed">{{ metrics.dismissed }}</span></button>
           </div>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
-</div>
+          <span class="ws-result-count" id="intel-result-count">Loading signals…</span>
+        </div>
+        <div class="ws-feed" id="intel-feed" aria-live="polite"></div>
+      </div>
+    </section>
 
-<!-- Accept-to-task modal -->
-<div id="accept-modal" class="modal" style="display:none;">
-  <div class="modal-backdrop" onclick="closeAcceptModal()"></div>
-  <div class="modal-panel">
-    <div class="modal-header">
-      <h3 style="margin:0;font-size:1.1rem;">Schedule as Task</h3>
-      <button class="btn btn-sm" onclick="closeAcceptModal()" style="background:#4b5563;">×</button>
-    </div>
-    <div class="modal-body" style="padding:1rem;">
-      <p id="accept-match-title" style="margin:0 0 1rem 0;font-size:0.9rem;color:#e8e8ea;"></p>
-      <div class="form-row" style="margin-bottom:0.75rem;">
-        <label style="font-size:0.8rem;color:#a1a1aa;display:block;margin-bottom:0.25rem;">Date</label>
-        <input type="date" id="accept-date">
-      </div>
-      <div class="form-row" style="margin-bottom:0.75rem;">
-        <label style="font-size:0.8rem;color:#a1a1aa;display:block;margin-bottom:0.25rem;">Platform</label>
-        <select id="accept-platform" style="width:100%;padding:0.4rem 0.6rem;border:1px solid #374151;border-radius:6px;background:#111113;color:#e8e8ea;">
-          <option value="">Select platform</option>
-        </select>
-      </div>
-      <div id="accept-msg" style="font-size:0.75rem;color:#a1a1aa;margin-bottom:0.5rem;"></div>
-    </div>
-    <div class="modal-actions" style="display:flex;gap:0.5rem;justify-content:flex-end;">
-      <button class="btn btn-sm" style="background:#4b5563;" onclick="closeAcceptModal()">Cancel</button>
-      <button class="btn" id="accept-create-btn" onclick="createTaskFromMatch()" style="background:#059669;">Create Task</button>
-    </div>
+    <aside class="ws-sidebar" aria-label="Intelligence context">
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-eyebrow">Watchlist</span><h2>Topics in focus</h2></div>
+          <a class="ws-text-link" href="{{ url_for('knowledge', org_id=org_id) }}">Manage</a>
+        </div>
+        <div class="ws-watchlist" id="intel-watchlist">
+          {% for topic in watch_topics %}
+          <button type="button" class="ws-watch-item" data-topic="{{ topic.topic }}">
+            <span class="ws-watch-dot priority-{{ topic.priority or 'medium' }}"></span>
+            <span class="ws-watch-copy"><strong>{{ topic.topic }}</strong><small>{{ topic.category or 'Watch topic' }}</small></span>
+            <span class="ws-watch-priority">{{ topic.priority or 'medium' }}</span>
+          </button>
+          {% else %}
+          <p class="ws-empty-copy">No watch topics yet. Add them in the Knowledge Base to focus matching.</p>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head"><div><span class="ws-eyebrow">Composition</span><h2>Signal mix</h2></div></div>
+        <div class="ws-mix" id="intel-mix"></div>
+      </section>
+
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head"><div><span class="ws-eyebrow">Origins</span><h2>Top sources</h2></div></div>
+        <div class="ws-source-list" id="intel-sources"></div>
+      </section>
+
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head"><div><span class="ws-eyebrow">Next up</span><h2>Opportunity queue</h2></div></div>
+        <div class="ws-queue" id="intel-queue"></div>
+      </section>
+    </aside>
   </div>
 </div>
 
-<div id="intel-message" style="margin-top:1rem;"></div>
+<div class="ws-drawer" id="intel-drawer" aria-hidden="true">
+  <div class="ws-drawer-backdrop" data-close-drawer></div>
+  <aside class="ws-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="intel-drawer-title">
+    <header class="ws-drawer-head">
+      <div>
+        <span class="ws-eyebrow" id="intel-drawer-kicker">Signal detail</span>
+        <h2 id="intel-drawer-title">Signal</h2>
+      </div>
+      <button type="button" class="ws-icon-btn" data-close-drawer aria-label="Close signal detail">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="ws-drawer-body">
+      <div class="intel-detail-meta" id="intel-detail-meta"></div>
+      <p class="intel-detail-description" id="intel-detail-description"></p>
+      <div class="intel-detail-block">
+        <h3>Why this matters</h3>
+        <p id="intel-detail-reason"></p>
+        <div class="ws-chip-row" id="intel-detail-keywords"></div>
+      </div>
+      <div class="intel-detail-grid">
+        <div><span>Source</span><strong id="intel-detail-source"></strong></div>
+        <div><span>Published</span><strong id="intel-detail-date"></strong></div>
+        <div><span>Impact</span><strong id="intel-detail-impact"></strong></div>
+        <div><span>Status</span><strong id="intel-detail-status"></strong></div>
+      </div>
+      <div class="intel-source-trace" id="intel-source-trace"></div>
+      <form class="intel-idea-form" id="intel-idea-form">
+        <div class="ws-side-head"><div><span class="ws-eyebrow">Convert</span><h3>Draft an idea from this signal</h3></div></div>
+        <label class="ws-field"><span>Idea title</span><input type="text" id="intel-idea-title" autocomplete="off"></label>
+        <div class="ws-form-grid">
+          <label class="ws-field"><span>Pillar</span><input type="text" id="intel-idea-pillar" placeholder="e.g. Market perspective"></label>
+          <label class="ws-field"><span>Priority</span><select id="intel-idea-priority"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></label>
+        </div>
+        <label class="ws-field"><span>Creative angle</span><textarea id="intel-idea-notes" rows="3" placeholder="Optional note or angle for the idea"></textarea></label>
+        <p class="ws-form-error" id="intel-idea-error"></p>
+      </form>
+    </div>
+    <footer class="ws-drawer-foot">
+      <div class="ws-drawer-secondary">
+        <button type="button" class="ws-btn ws-btn-ghost" id="intel-action-save">Save signal</button>
+        <button type="button" class="ws-btn ws-btn-ghost" id="intel-action-review">Mark reviewed</button>
+        <button type="button" class="ws-btn ws-btn-danger-ghost" id="intel-action-dismiss">Dismiss</button>
+      </div>
+      <button type="button" class="ws-btn ws-btn-primary" id="intel-create-idea">Create idea</button>
+    </footer>
+  </aside>
+</div>
+
+<script id="intel-data" type="application/json">{{ {"matches": matches, "watchTopics": watch_topics, "platforms": platforms, "orgId": org_id, "metrics": metrics}|tojson }}</script>
 {% endblock %}
-
 {% block scripts %}
-<script>
-let acceptMatchId = null;
-let acceptMatchTitle = null;
-
-document.addEventListener('DOMContentLoaded', function() {
-  loadPlatforms();
-});
-
-function loadPlatforms() {
-  fetch('/api/orgs/{{ org_id }}/platforms')
-    .then(r => r.json())
-    .then(data => {
-      const sel = document.getElementById('accept-platform');
-      // platforms is rendered server-side; this endpoint returns platform list for the org
-      if (data && Array.isArray(data)) {
-        data.forEach(p => {
-          const o = document.createElement('option');
-          o.value = p.id;
-          o.textContent = p.name;
-          sel.appendChild(o);
-        });
-      }
-    });
-}
-
-function runMatching(evt) {
-  const e = evt || window.event;
-  const btn = e && e.target ? e.target : null;
-  const orig = btn ? btn.textContent : 'Run Relevance Matching';
-  if (btn) { btn.textContent = 'Matching...'; btn.disabled = true; }
-  fetch('/api/orgs/{{ org_id }}/intelligence/match', { method: 'POST' })
-    .then(r => r.json())
-    .then(data => {
-      if (btn) { btn.textContent = orig; btn.disabled = false; }
-      if (data.ok) {
-        showMsg('Matched ' + data.matched + ' developments.', '#059669');
-        setTimeout(() => location.reload(), 600);
-      } else {
-        showMsg('Matching failed: ' + (data.error || 'unknown'), '#7f1d1d');
-      }
-    })
-    .catch(() => {
-      if (btn) { btn.textContent = orig; btn.disabled = false; }
-      showMsg('Matching failed — server unreachable', '#7f1d1d');
-    });
-}
-
-function collectIntelligence() {
-  const span = document.getElementById('collect-status');
-  span.textContent = 'Collecting...';
-  fetch('/api/intelligence/collect', { method: 'POST' })
-    .then(r => r.json())
-    .then(data => {
-      span.textContent = 'Collected ' + data.inserted + ' new items (' + data.errors + ' errors)';
-      span.style.color = data.errors ? '#fca5a5' : '#059669';
-    })
-    .catch(() => { span.textContent = 'Collection failed'; span.style.color = '#7f1d1d'; });
-}
-
-function acceptMatch(matchId) {
-  fetch('/api/matches/' + matchId + '/review', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ review_status: 'accepted' }),
-  })
-    .then(r => r.json())
-    .then(data => {
-      if (data.ok) {
-        location.href = '/org/{{ org_id }}/monthly-calendar';
-      } else {
-        showMsg('Could not accept: ' + (data.error || 'unknown'), '#7f1d1d');
-      }
-    })
-    .catch(() => showMsg('Could not accept — server unreachable', '#7f1d1d'));
-}
-
-function rejectMatch(matchId) {
-  fetch('/api/matches/' + matchId + '/review', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ review_status: 'rejected' }),
-  })
-    .then(r => r.json())
-    .then(data => {
-      if (!data.ok) {
-        showMsg('Could not reject: ' + (data.error || 'unknown'), '#7f1d1d');
-        return;
-      }
-      const badge = document.getElementById('review-' + matchId);
-      if (badge) {
-        badge.textContent = 'rejected';
-        badge.className = 'badge status-skip';
-      }
-      const row = document.getElementById('match-row-' + matchId);
-      if (row) row.style.opacity = '0.55';
-      showMsg('Marked as rejected.', '#fca5a5');
-    })
-    .catch(() => showMsg('Could not reject — server unreachable', '#7f1d1d'));
-}
-
-function openAcceptModal(matchId, event) {
-  const btn = event && event.currentTarget ? event.currentTarget : null;
-  const title = btn ? btn.dataset.matchTitle : '';
-  acceptMatchId = matchId;
-  acceptMatchTitle = title;
-  document.getElementById('accept-match-title').textContent = title || 'Selected development';
-  document.getElementById('accept-date').value = '';
-  document.getElementById('accept-platform').value = '';
-  document.getElementById('accept-msg').textContent = '';
-  document.getElementById('accept-modal').style.display = 'block';
-}
-
-function closeAcceptModal() {
-  document.getElementById('accept-modal').style.display = 'none';
-  acceptMatchId = null;
-  acceptMatchTitle = null;
-}
-
-function createTaskFromMatch() {
-  if (!acceptMatchId) return;
-  const date = document.getElementById('accept-date').value;
-  const platformId = document.getElementById('accept-platform').value;
-  if (!date || !platformId) {
-    document.getElementById('accept-msg').textContent = 'Please select both date and platform.';
-    return;
-  }
-  const btn = document.getElementById('accept-create-btn');
-  const orig = btn.textContent;
-  btn.textContent = 'Creating...';
-  btn.disabled = true;
-  // Mark match as accepted
-  fetch('/api/matches/' + acceptMatchId + '/review', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ review_status: 'accepted' }),
-  })
-    .then(r => r.json())
-    .then(data => {
-      if (!data.ok) throw new Error(data.error || 'accept failed');
-      // Create the daily task
-      return fetch('/api/tasks', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ task_date: date, platform_id: parseInt(platformId) }),
-      });
-    })
-    .then(r => {
-      if (!r.ok) {
-        // 409 conflict: task already exists. Return parsed body to reuse existing task id.
-        return r.json().then(data => {
-          throw { alreadyExists: true, taskId: data.id, error: data.error };
-        });
-      }
-      return r.json();
-    })
-    .then(data => {
-      if (!data.ok) throw new Error(data.error || 'task creation failed');
-      const newTaskId = data.id;
-      btn.textContent = 'Generating content...';
-      // Generate AI content for the new task
-      return fetch('/api/task/' + newTaskId + '/generate', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ preference: 'balanced', idea_title: acceptMatchTitle || '' }),
-      })
-        .then(r => r.json())
-        .then(genData => {
-          if (!genData.ok || !genData.content) throw new Error(genData.error || 'generation failed');
-          const mainContent = genData.content.main_content || '';
-          // Apply generated content back to the task
-          return fetch('/api/task/' + newTaskId, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ content: mainContent }),
-          })
-            .then(r => r.json())
-            .then(saveData => {
-              if (!saveData.ok) throw new Error(saveData.error || 'save failed');
-              return newTaskId;
-            });
-        })
-        .then(() => {
-          closeAcceptModal();
-          showMsg('Task created with AI-generated content for ' + date + '. Opening dashboard...', '#059669');
-          setTimeout(() => { location.href = '/org/{{ org_id }}/monthly-calendar'; }, 800);
-        });
-    })
-    .catch(err => {
-      btn.textContent = orig;
-      btn.disabled = false;
-      if (err && err.alreadyExists) {
-        closeAcceptModal();
-        showMsg('Task already exists for ' + date + '. Open it from the calendar drawer.', '#fca5a5');
-        setTimeout(() => { location.href = '/org/{{ org_id }}/monthly-calendar'; }, 800);
-      } else if (err && err.message === 'task creation failed') {
-        closeAcceptModal();
-        showMsg('Failed to create task: ' + (err.error || 'unknown'), '#7f1d1d');
-      } else {
-        closeAcceptModal();
-        showMsg('Task created but content generation failed. Open drawer to generate manually.', '#fca5a5');
-        setTimeout(() => { location.href = '/org/{{ org_id }}/monthly-calendar'; }, 1200);
-      }
-    });
-}
-
-function createIdeaFromMatch(matchId) {
-  fetch('/api/matches/' + matchId + '/create-idea', { method: 'POST' })
-    .then(r => r.json())
-    .then(data => {
-      if (data.ok) {
-        showMsg('Content idea created. Opening Ideas...', '#059669');
-        setTimeout(() => { location.href = '/org/{{ org_id }}/ideas'; }, 600);
-      } else {
-        showMsg('Could not create idea: ' + (data.error || 'unknown'), '#7f1d1d');
-      }
-    });
-}
-
-function showMsg(msg, color) {
-  const el = document.getElementById('intel-message');
-  el.textContent = msg;
-  el.style.color = color;
-  el.style.padding = '0.5rem';
-  el.style.borderRadius = '6px';
-  el.style.background = color === '#059669' ? '#14532d' : '#3f1212';
-  setTimeout(() => { el.textContent = ''; }, 4000);
-}
-</script>
+<script src="{{ url_for('static', filename='intelligence.js') }}"></script>
 {% endblock %}

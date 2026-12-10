@@ -1,142 +1,223 @@
 {% extends "base.html" %}
+{% block body_class %}workspace-page ideas-page{% endblock %}
 {% block content %}
-{% set published = ideas|selectattr('status','equalto','published')|list|length %}
-{% set in_progress = ideas|selectattr('status','equalto','in-progress')|list|length %}
-{% set archived = ideas|selectattr('status','equalto','archived')|list|length %}
-<div class="card">
-  <div class="card-header">
-    <div>
-      <h1 style="margin:0;">Content Ideas</h1>
-      <span class="small">Capture source ideas; each can become daily posts across platforms.</span>
-    </div>
-  </div>
-
-  <div class="metrics-grid">
-    <div class="metric-card">
-      <div class="metric-value">{{ ideas|length }}</div>
-      <div class="metric-label">Total ideas</div>
-      <div class="metric-note">Every captured idea in this organization.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ in_progress }}</div>
-      <div class="metric-label">In progress</div>
-      <div class="metric-note">Ideas currently being developed.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ published }}</div>
-      <div class="metric-label">Published</div>
-      <div class="metric-note">Ideas that made it to production.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ archived }}</div>
-      <div class="metric-label">Archived</div>
-      <div class="metric-note">Ideas kept for reference but not active.</div>
-    </div>
-  </div>
-
-  <div class="kb-card">
-    <h3>Add an idea</h3>
-    <div class="kb-sub">A short title is enough. Add a pillar to group ideas later.</div>
-    <div class="field-grid">
-      <div class="field"><label>Idea title *</label><input type="text" id="idea-title" placeholder="e.g. What we learned migrating to Postgres"></div>
-      <div class="field"><label>Pillar</label>
-        <select id="idea-pillar">
-          <option value="">No pillar</option>
-          <option>Build in public</option>
-          <option>Code snippets</option>
-          <option>Architecture decisions</option>
-          <option>Case studies</option>
-          <option>Tooling &amp; stack</option>
-          <option>Career &amp; hiring</option>
-        </select>
+<div class="ws-shell ideas-shell" id="ideas-app">
+  <header class="ws-hero">
+    <div class="ws-hero-copy">
+      <span class="ws-eyebrow"><span class="ws-live-dot tone-green"></span> Creative pipeline</span>
+      <div class="ws-title-row">
+        <h1>Ideas &amp; inspiration</h1>
+        <span class="ws-title-chip">{{ current_org.name }}</span>
       </div>
+      <p>Develop raw signals into sharp concepts, move them through review, and hand approved ideas to the content calendar.</p>
     </div>
-    <div class="form-actions">
-      <button class="btn" id="add-idea" style="background:#059669;">Add idea</button>
+    <div class="ws-hero-actions">
+      <label class="ws-search" for="ideas-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+        <input type="search" id="ideas-search" placeholder="Search ideas or tags" autocomplete="off">
+      </label>
+      <select class="ws-select" id="ideas-sort" aria-label="Sort ideas">
+        <option value="newest">Newest first</option>
+        <option value="priority">Priority</option>
+        <option value="target_date">Target date</option>
+        <option value="title">Title A–Z</option>
+      </select>
+      <button type="button" class="ws-btn" id="ideas-generate">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.7 3.8L18 8.5l-3.3 2.7.8 4.3L12 13.4l-3.5 2.1.8-4.3L6 8.5l4.3-1.7Z"/><path d="M5 19h14"/></svg>
+        Generate drafts
+      </button>
+      <button type="button" class="ws-btn ws-btn-primary" id="ideas-new">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        New idea
+      </button>
     </div>
-  </div>
+  </header>
 
-  {% if ideas %}
-  <table class="table">
-    <thead>
-      <tr>
-        <th>Title</th>
-        <th>Pillar</th>
-        <th>Status</th>
-        <th>Source</th>
-        <th>Published</th>
-        <th>Notes</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for i in ideas %}
-      <tr>
-        <td><strong>{{ i.title }}</strong></td>
-        <td class="small">{{ i.pillar or '—' }}</td>
-        <td>
-          <select class="idea-status" data-id="{{ i.id }}">
-            <option value="idea" {{ 'selected' if i.status=='idea' else '' }}>Idea</option>
-            <option value="in-progress" {{ 'selected' if i.status=='in-progress' else '' }}>In Progress</option>
-            <option value="published" {{ 'selected' if i.status=='published' else '' }}>Published</option>
-            <option value="archived" {{ 'selected' if i.status=='archived' else '' }}>Archived</option>
-          </select>
-        </td>
-        <td class="small">{{ i.source_date or '—' }}</td>
-        <td class="small">{{ i.published_date or '—' }}</td>
-        <td><input type="text" class="idea-notes" data-id="{{ i.id }}" value="{{ i.notes or '' }}" placeholder="notes..."></td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <div class="empty-state">
-    <p>No ideas captured yet.</p>
-    <p class="small">Add your first idea above, or accept one from Intelligence.</p>
+  <section class="ws-metrics ideas-metrics" aria-label="Idea pipeline metrics">
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-slate">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2Z"/></svg>
+      </span>
+      <div><span class="ws-metric-label">Total ideas</span><strong id="ideas-metric-total">{{ metrics.total }}</strong><small>Across the full pipeline</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-cyan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H8l-4 4Z"/></svg>
+      </span>
+      <div><span class="ws-metric-label">In review</span><strong id="ideas-metric-review">{{ metrics.in_review }}</strong><small>Being shaped or validated</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-violet">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>
+      </span>
+      <div><span class="ws-metric-label">Approved</span><strong id="ideas-metric-approved">{{ metrics.approved }}</strong><small>Ready for production handoff</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-amber">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+      </span>
+      <div><span class="ws-metric-label">Scheduled</span><strong id="ideas-metric-scheduled">{{ metrics.scheduled }}</strong><small>Linked to calendar content</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-green">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v13H4Z"/><path d="M4 7V4h16v3M9 12h6"/></svg>
+      </span>
+      <div><span class="ws-metric-label">Archived</span><strong id="ideas-metric-archived">{{ metrics.archived }}</strong><small>Kept for reference</small></div>
+    </article>
+  </section>
+
+  <section class="ws-toolbar ideas-toolbar" aria-label="Idea filters">
+    <div class="ws-filter-group">
+      <select class="ws-select" id="ideas-pillar-filter" aria-label="Filter by pillar">
+        <option value="">All pillars</option>
+        {% for pillar in pillars %}<option value="{{ pillar }}">{{ pillar }}</option>{% endfor %}
+      </select>
+      <select class="ws-select" id="ideas-priority-filter" aria-label="Filter by priority">
+        <option value="">Any priority</option>
+        <option value="high">High priority</option>
+        <option value="medium">Medium priority</option>
+        <option value="low">Low priority</option>
+      </select>
+      <select class="ws-select" id="ideas-source-filter" aria-label="Filter by source">
+        <option value="">Any source</option>
+        <option value="intelligence">Intelligence</option>
+        <option value="watch_topic">Watch topic</option>
+        <option value="company_context">Company context</option>
+        <option value="company_activity">Company activity</option>
+        <option value="manual">Manual</option>
+        <option value="generated">Generated</option>
+      </select>
+      <button type="button" class="ws-text-link" id="ideas-clear-filters">Clear filters</button>
+    </div>
+    <div class="ws-view-switch" role="group" aria-label="Idea view">
+      <button type="button" class="active" data-view="board">Board</button>
+      <button type="button" data-view="list">List</button>
+      <button type="button" data-view="calendar">Calendar</button>
+    </div>
+  </section>
+
+  <div class="ideas-view" id="ideas-board-view">
+    <div class="ideas-board" id="ideas-board"></div>
   </div>
-  {% endif %}
+  <div class="ideas-view" id="ideas-list-view" hidden>
+    <div class="ws-panel ideas-list-panel" id="ideas-list"></div>
+  </div>
+  <div class="ideas-view" id="ideas-calendar-view" hidden>
+    <div class="ws-panel ideas-calendar-panel">
+      <div class="ideas-calendar-head">
+        <div><span class="ws-eyebrow">Target dates</span><h2 id="ideas-calendar-month"></h2></div>
+        <div class="ideas-calendar-nav">
+          <button type="button" class="ws-icon-btn" id="ideas-cal-prev" aria-label="Previous month">‹</button>
+          <button type="button" class="ws-btn ws-btn-ghost" id="ideas-cal-today">This month</button>
+          <button type="button" class="ws-icon-btn" id="ideas-cal-next" aria-label="Next month">›</button>
+        </div>
+      </div>
+      <div class="ideas-calendar-weekdays" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+      <div class="ideas-calendar-grid" id="ideas-calendar"></div>
+      <div class="ideas-unscheduled" id="ideas-unscheduled"></div>
+    </div>
+  </div>
 </div>
-{% endblock %}
 
+<div class="ws-drawer" id="idea-drawer" aria-hidden="true">
+  <div class="ws-drawer-backdrop" data-idea-close></div>
+  <aside class="ws-drawer-panel ws-drawer-wide" role="dialog" aria-modal="true" aria-labelledby="idea-drawer-title">
+    <header class="ws-drawer-head">
+      <div>
+        <span class="ws-eyebrow" id="idea-drawer-kicker">Idea detail</span>
+        <h2 id="idea-drawer-title">Idea</h2>
+      </div>
+      <button type="button" class="ws-icon-btn" data-idea-close aria-label="Close idea detail">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="ws-drawer-body">
+      <div class="idea-source-banner" id="idea-source-banner"></div>
+      <form id="idea-form" class="idea-form">
+        <label class="ws-field"><span>Title</span><input type="text" id="idea-title" autocomplete="off" required></label>
+        <label class="ws-field"><span>Description</span><textarea id="idea-description" rows="3" placeholder="What is the idea and why will the audience care?"></textarea></label>
+        <div class="ws-form-grid">
+          <label class="ws-field"><span>Status</span><select id="idea-status"><option value="idea">Idea</option><option value="in-progress">In review</option><option value="approved">Approved</option><option value="scheduled">Scheduled</option><option value="published">Published</option><option value="archived">Archived</option></select></label>
+          <label class="ws-field"><span>Priority</span><select id="idea-priority"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
+          <label class="ws-field"><span>Pillar</span><input type="text" id="idea-pillar" placeholder="Content pillar" list="idea-pillar-options"><datalist id="idea-pillar-options">{% for pillar in pillars %}<option value="{{ pillar }}"></option>{% endfor %}</datalist></label>
+          <label class="ws-field"><span>Platform</span><select id="idea-platform"><option value="">No platform</option>{% for p in platforms %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label>
+          <label class="ws-field"><span>Format</span><input type="text" id="idea-format" placeholder="e.g. Carousel, long-form"></label>
+          <label class="ws-field"><span>Target date</span><input type="date" id="idea-target-date"></label>
+          <label class="ws-field"><span>Audience</span><input type="text" id="idea-audience" placeholder="Who is this for?"></label>
+          <label class="ws-field"><span>Campaign</span><input type="text" id="idea-campaign" placeholder="Campaign or series"></label>
+        </div>
+        <div class="ws-form-grid">
+          <label class="ws-field"><span>Objective</span><textarea id="idea-objective" rows="2" placeholder="What should this achieve?"></textarea></label>
+          <label class="ws-field"><span>Creative angle</span><textarea id="idea-angle" rows="2" placeholder="The hook, POV, or structure"></textarea></label>
+        </div>
+        <label class="ws-field"><span>Tags</span><input type="text" id="idea-tags" placeholder="Comma-separated tags"></label>
+        <label class="ws-field"><span>Notes</span><textarea id="idea-notes" rows="3" placeholder="Working notes, references, or constraints"></textarea></label>
+        <label class="ws-field"><span>Review notes</span><textarea id="idea-review-notes" rows="2" placeholder="Approval or review feedback"></textarea></label>
+        <p class="ws-form-error" id="idea-form-error"></p>
+      </form>
+      <div class="idea-linked-content" id="idea-linked-content"></div>
+    </div>
+    <footer class="ws-drawer-foot">
+      <div class="ws-drawer-secondary">
+        <button type="button" class="ws-btn ws-btn-danger-ghost" id="idea-archive">Archive</button>
+        <button type="button" class="ws-btn ws-btn-ghost" id="idea-create-content">Create content</button>
+      </div>
+      <button type="button" class="ws-btn ws-btn-primary" id="idea-save">Save changes</button>
+    </footer>
+  </aside>
+</div>
+
+<div class="ws-modal" id="ideas-generate-modal" aria-hidden="true">
+  <div class="ws-modal-backdrop" data-generate-close></div>
+  <div class="ws-modal-panel ws-modal-wide" role="dialog" aria-modal="true" aria-labelledby="ideas-generate-title">
+    <header class="ws-drawer-head">
+      <div><span class="ws-eyebrow">Grounded in your knowledge base</span><h2 id="ideas-generate-title">Generate idea drafts</h2></div>
+      <button type="button" class="ws-icon-btn" data-generate-close aria-label="Close generator">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="ws-modal-body">
+      <p class="ws-modal-lead">Drafts are built from active watch topics, saved intelligence, company context, and shareable activities. Review and edit before anything is saved.</p>
+      <div class="idea-suggestion-list" id="idea-suggestions"></div>
+      <p class="ws-form-error" id="ideas-generate-error"></p>
+    </div>
+    <footer class="ws-modal-foot">
+      <button type="button" class="ws-btn ws-btn-ghost" id="ideas-regenerate">Generate again</button>
+      <div class="ws-drawer-secondary">
+        <button type="button" class="ws-btn" data-generate-close>Cancel</button>
+        <button type="button" class="ws-btn ws-btn-primary" id="ideas-save-suggestions">Add selected</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<div class="ws-modal" id="ideas-schedule-modal" aria-hidden="true">
+  <div class="ws-modal-backdrop" data-schedule-close></div>
+  <div class="ws-modal-panel" role="dialog" aria-modal="true" aria-labelledby="ideas-schedule-title">
+    <header class="ws-drawer-head">
+      <div><span class="ws-eyebrow">Production handoff</span><h2 id="ideas-schedule-title">Create content</h2></div>
+      <button type="button" class="ws-icon-btn" data-schedule-close aria-label="Close schedule dialog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="ws-modal-body">
+      <p class="ws-modal-lead" id="ideas-schedule-lead">Turn this idea into a content task. Add a date to place it on the calendar, or leave it empty for the Unscheduled backlog.</p>
+      <div class="ws-form-grid">
+        <label class="ws-field"><span>Platform</span><select id="ideas-schedule-platform">{% for p in platforms %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label>
+        <label class="ws-field"><span>Date <small>optional</small></span><input type="date" id="ideas-schedule-date"></label>
+        <label class="ws-field"><span>Time <small>optional</small></span><input type="time" id="ideas-schedule-time"></label>
+      </div>
+      <p class="ws-form-error" id="ideas-schedule-error"></p>
+    </div>
+    <footer class="ws-modal-foot">
+      <button type="button" class="ws-btn" data-schedule-close>Cancel</button>
+      <button type="button" class="ws-btn ws-btn-primary" id="ideas-schedule-submit">Create content task</button>
+    </footer>
+  </div>
+</div>
+
+<script id="ideas-data" type="application/json">{{ {"ideas": ideas, "metrics": metrics, "pillars": pillars, "platforms": platforms, "orgId": org_id}|tojson }}</script>
+{% endblock %}
 {% block scripts %}
-<script>
-document.getElementById('add-idea').addEventListener('click', () => {
-  const title = document.getElementById('idea-title').value.trim();
-  const pillar = document.getElementById('idea-pillar').value;
-  if (!title) { showToast('Enter an idea title', 'error'); return; }
-  fetch('/api/ideas', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ title, pillar })
-  }).then(r => r.json()).then(d => {
-    if (d.ok) location.reload();
-    else showToast(d.error || 'Could not add idea', 'error');
-  }).catch(() => showToast('Could not add idea — server unreachable', 'error'));
-});
-document.querySelectorAll('.idea-status').forEach(sel => {
-  sel.addEventListener('change', () => {
-    const id = sel.dataset.id;
-    fetch('/api/ideas/' + id, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ status: sel.value })
-    }).then(r => r.json()).then(d => {
-      if (d.ok) showToast('Idea status updated', 'success');
-      else showToast(d.error || 'Could not update status', 'error');
-    }).catch(() => showToast('Could not update status', 'error'));
-  });
-});
-document.querySelectorAll('.idea-notes').forEach(inp => {
-  inp.addEventListener('change', () => {
-    const id = inp.dataset.id;
-    fetch('/api/ideas/' + id, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ notes: inp.value })
-    }).then(r => r.json()).then(d => {
-      if (d.ok) showToast('Notes saved', 'success');
-      else showToast(d.error || 'Could not save notes', 'error');
-    }).catch(() => showToast('Could not save notes', 'error'));
-  });
-});
-</script>
+<script src="{{ url_for('static', filename='ideas.js') }}"></script>
 {% endblock %}

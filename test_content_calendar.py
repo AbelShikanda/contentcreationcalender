@@ -618,3 +618,190 @@ if __name__ == "__main__":
     print(f"\n{passed} passed, {failed} failed out of {len(tests)} tests.")
     if failed:
         sys.exit(1)
+
+
+def _first_org_platform():
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        row = db.execute(
+            "SELECT id FROM platforms WHERE org_id = 1 AND active = 1 ORDER BY id LIMIT 1"
+        ).fetchone()
+        return row["id"] if row else None
+
+
+def _free_future_task_slot(platform_id, start="2032-01-15"):
+    from datetime import date, timedelta
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        day = date.fromisoformat(start)
+        for _ in range(370):
+            iso = day.isoformat()
+            exists = db.execute(
+                "SELECT id FROM daily_tasks WHERE org_id = 1 AND platform_id = ? AND task_date = ?",
+                (platform_id, iso),
+            ).fetchone()
+            if not exists:
+                return iso
+            day += timedelta(days=1)
+    return start
+
+
+def test_ideas_workspace_pages_render():
+    """Ideas and Intelligence should render their premium workspace shells."""
+    client = app_module.app.test_client()
+    ideas_resp = client.get("/org/1/ideas")
+    assert ideas_resp.status_code == 200
+    ideas_html = ideas_resp.get_data(as_text=True)
+    assert "Ideas &amp; inspiration" in ideas_html
+    assert 'id="ideas-board"' in ideas_html
+    assert "ideas.js" in ideas_html
+    assert 'id="ideas-data"' in ideas_html
+
+    intel_resp = client.get("/org/1/intelligence")
+    assert intel_resp.status_code == 200
+    intel_html = intel_resp.get_data(as_text=True)
+    assert "Market intelligence" in intel_html
+    assert 'id="intel-feed"' in intel_html
+    assert "intelligence.js" in intel_html
+    assert 'id="intel-data"' in intel_html
+
+
+def test_ideas_api_crud_filters_and_content_handoff():
+    """Create, filter, approve, schedule, and clean up an idea."""
+    client = app_module.app.test_client()
+    platform_id = _first_org_platform()
+    assert platform_id is not None
+    task_date = _free_future_task_slot(platform_id)
+    title = "Test workspace idea 2032"
+    idea_id = None
+    task_id = None
+    try:
+        resp = client.post("/api/ideas", json={
+            "title": title,
+            "description": "A test idea created by the regression suite.",
+            "pillar": "Testing",
+            "priority": "high",
+            "platform_id": platform_id,
+        })
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        idea = resp.get_json()["idea"]
+        idea_id = idea["id"]
+        assert idea["title"] == title
+        assert idea["priority"] == "high"
+
+        filtered = client.get("/api/ideas", query_string={"q": title})
+        assert filtered.status_code == 200
+        matches = filtered.get_json()["ideas"]
+        assert any(item["id"] == idea_id for item in matches)
+
+        updated = client.post(f"/api/ideas/{idea_id}", json={
+            "status": "approved",
+            "content_angle": "Lead with the lesson, then show the proof.",
+            "review_notes": "Approved in test.",
+        })
+        assert updated.status_code == 200
+        assert updated.get_json()["idea"]["status"] == "approved"
+        assert updated.get_json()["idea"]["approved_at"]
+
+        handoff = client.post(f"/api/ideas/{idea_id}/create-content", json={
+            "platform_id": platform_id,
+            "task_date": task_date,
+            "best_time": "09:45",
+        })
+        assert handoff.status_code == 200, handoff.get_data(as_text=True)
+        task_id = handoff.get_json()["task_id"]
+        assert handoff.get_json()["idea"]["status"] == "scheduled"
+
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            task = db.execute(
+                "SELECT title, idea_id, task_date, platform_id FROM daily_tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        assert task is not None
+        assert task["title"] == title
+        assert task["idea_id"] == idea_id
+        assert task["task_date"] == task_date
+        assert task["platform_id"] == platform_id
+    finally:
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            if task_id:
+                db.execute("DELETE FROM daily_tasks WHERE id = ?", (task_id,))
+            if idea_id:
+                db.execute("DELETE FROM content_idea_usage WHERE idea_id = ?", (idea_id,))
+                db.execute("DELETE FROM content_ideas WHERE id = ?", (idea_id,))
+            db.commit()
+
+
+def test_intelligence_actions_and_idea_conversion_are_idempotent():
+    """Signal actions update state and match-to-idea conversion is deduplicated."""
+    client = app_module.app.test_client()
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        match = db.execute(
+            """
+            SELECT id, org_id, saved_at, dismissed_at, reviewed_at, review_status,
+                   content_opportunity, content_idea_id
+            FROM organization_activity_matches
+            WHERE org_id = 1 AND content_idea_id IS NULL
+            ORDER BY id DESC LIMIT 1
+            """
+        ).fetchone()
+    if match is None:
+        return
+    match_id = match["id"]
+    original = dict(match)
+    idea_id = None
+    try:
+        saved = client.post(f"/api/matches/{match_id}/action", json={"action": "save"})
+        assert saved.status_code == 200
+        assert saved.get_json()["saved_at"]
+
+        reviewed = client.post(f"/api/matches/{match_id}/action", json={"action": "mark_reviewed"})
+        assert reviewed.status_code == 200
+        assert reviewed.get_json()["review_status"] in ("reviewed", "accepted")
+
+        dismissed = client.post(f"/api/matches/{match_id}/action", json={"action": "dismiss"})
+        assert dismissed.status_code == 200
+        assert dismissed.get_json()["dismissed_at"]
+        assert dismissed.get_json()["review_status"] == "dismissed"
+
+        restored = client.post(f"/api/matches/{match_id}/action", json={"action": "restore"})
+        assert restored.status_code == 200
+        assert restored.get_json()["dismissed_at"] == ""
+
+        first = client.post(f"/api/matches/{match_id}/create-idea", json={
+            "title": "Test intelligence conversion idea",
+            "pillar": "Intelligence",
+            "priority": "high",
+        })
+        assert first.status_code == 200, first.get_data(as_text=True)
+        idea_id = first.get_json()["idea_id"]
+        assert first.get_json()["idea"]["intelligence_match_id"] == match_id
+
+        second = client.post(f"/api/matches/{match_id}/create-idea", json={})
+        assert second.status_code == 200
+        assert second.get_json()["already"] is True
+        assert second.get_json()["idea_id"] == idea_id
+    finally:
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            if idea_id:
+                db.execute("DELETE FROM content_idea_usage WHERE idea_id = ?", (idea_id,))
+                db.execute("DELETE FROM content_ideas WHERE id = ?", (idea_id,))
+            db.execute(
+                """
+                UPDATE organization_activity_matches
+                SET saved_at = ?, dismissed_at = ?, reviewed_at = ?, review_status = ?,
+                    content_opportunity = ?, content_idea_id = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    original["saved_at"] or "", original["dismissed_at"] or "",
+                    original["reviewed_at"] or "", original["review_status"],
+                    original["content_opportunity"], original["content_idea_id"],
+                    app_module.datetime.utcnow().isoformat(), match_id,
+                ),
+            )
+            db.commit()
