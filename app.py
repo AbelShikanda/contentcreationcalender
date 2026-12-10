@@ -1479,8 +1479,8 @@ def agenda(org_id):
     end = today + timedelta(days=30)
     rows = db.execute(
         """
-        SELECT dt.id, dt.task_date, dt.status, dt.content, dt.link, dt.notes,
-               p.id AS platform_id, p.name, p.format, p.tier,
+        SELECT dt.id, dt.task_date, dt.status, dt.title, dt.content, dt.link, dt.notes,
+               p.id AS platform_id, p.name, p.format, p.tier, p.default_content,
                COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time
         FROM daily_tasks dt
         JOIN platforms p ON p.id = dt.platform_id
@@ -1491,26 +1491,49 @@ def agenda(org_id):
     ).fetchall()
     groups = {}
     for row in rows:
-        groups.setdefault(row["task_date"], []).append(dict(row))
+        task = dict(row)
+        task["has_content"] = bool(task.get("content") and task.get("content") != task.get("default_content"))
+        groups.setdefault(row["task_date"], []).append(task)
     days = []
     for offset in range(31):
         day = start + timedelta(days=offset)
         key = day.isoformat()
         if key in groups:
+            day_tasks = groups[key]
+            total = len(day_tasks)
+            done = sum(1 for t in day_tasks if t["status"] == "done")
+            pending = sum(1 for t in day_tasks if t["status"] == "pending")
             days.append({
                 "date": key,
                 "label": "Today" if offset == 0 else day.strftime("%A, %d %B"),
-                "tasks": groups[key],
+                "short": day.strftime("%a %d %b"),
+                "is_today": offset == 0,
+                "tasks": day_tasks,
+                "total": total,
+                "done": done,
+                "pending": pending,
+                "pct": int((done / total) * 100) if total else 0,
             })
     orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    platforms = db.execute(
+        "SELECT * FROM platforms WHERE org_id = ? ORDER BY tier, name",
+        (org_id,),
+    ).fetchall()
+    total_range = sum(d["total"] for d in days)
+    done_range = sum(d["done"] for d in days)
     return render_template(
         "agenda.html",
         orgs=orgs,
         current_org=org,
         org_id=org_id,
         days=days,
+        platforms=platforms,
         range_start=start,
         range_end=end,
+        today=date.today(),
+        total_range=total_range,
+        done_range=done_range,
+        pct_range=int((done_range / total_range) * 100) if total_range else 0,
     )
 
 
@@ -1528,8 +1551,8 @@ def day_view(org_id):
     ensure_tasks_for_date(org_id, selected.isoformat())
     rows = db.execute(
         """
-        SELECT dt.id, dt.task_date, dt.status, dt.content, dt.link, dt.notes,
-               p.id AS platform_id, p.name, p.format, p.tier,
+        SELECT dt.id, dt.task_date, dt.status, dt.title, dt.content, dt.link, dt.notes,
+               p.id AS platform_id, p.name, p.format, p.tier, p.default_content,
                COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time
         FROM daily_tasks dt
         JOIN platforms p ON p.id = dt.platform_id
@@ -1538,8 +1561,23 @@ def day_view(org_id):
         """,
         (org_id, selected.isoformat()),
     ).fetchall()
-    tasks = [dict(r) for r in rows]
+    tasks = []
+    for r in rows:
+        t = dict(r)
+        t["has_content"] = bool(t.get("content") and t.get("content") != t.get("default_content"))
+        tasks.append(t)
+
+    def _time_key(task):
+        value = (task.get("best_time") or "").strip()
+        if re.match(r"^([01]\d|2[0-3]):[0-5]\d$", value):
+            return (0, value, (task.get("name") or ""))
+        return (1, value.lower(), (task.get("name") or ""))
+
+    tasks.sort(key=_time_key)
     done = sum(1 for t in tasks if t["status"] == "done")
+    pending = sum(1 for t in tasks if t["status"] == "pending")
+    skipped = sum(1 for t in tasks if t["status"] == "skip")
+    drafted = sum(1 for t in tasks if t["has_content"])
     orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
     return render_template(
         "day.html",
@@ -1549,6 +1587,9 @@ def day_view(org_id):
         selected=selected,
         tasks=tasks,
         done=done,
+        pending=pending,
+        skipped=skipped,
+        drafted=drafted,
         pct=int((done / len(tasks)) * 100) if tasks else 0,
         prev_day=selected - timedelta(days=1),
         next_day=selected + timedelta(days=1),
@@ -1584,7 +1625,7 @@ def monthly_calendar(org_id, year=None, month=None):
 
     rows = db.execute(
         """
-        SELECT dt.id, dt.task_date, dt.status, dt.content, dt.link, dt.notes,
+        SELECT dt.id, dt.task_date, dt.status, dt.title, dt.content, dt.link, dt.notes,
                p.id AS platform_id, p.name, p.format, p.best_time, p.tier, p.default_content
         FROM daily_tasks dt
         JOIN platforms p ON p.id = dt.platform_id
@@ -1596,10 +1637,13 @@ def monthly_calendar(org_id, year=None, month=None):
 
     tasks_by_date = {}
     for r in rows:
-        tasks_by_date.setdefault(r["task_date"], []).append(dict(r))
+        task = dict(r)
+        task["has_content"] = bool(task.get("content") and task.get("content") != task.get("default_content"))
+        tasks_by_date.setdefault(r["task_date"], []).append(task)
 
     cal = monthcalendar(year, month)
     weeks = []
+    calendar_days = []
     for week in cal:
         week_days = []
         for day in week:
@@ -1610,6 +1654,7 @@ def monthly_calendar(org_id, year=None, month=None):
                 day_tasks = tasks_by_date.get(dt.isoformat(), [])
                 total = len(day_tasks)
                 done = sum(1 for t in day_tasks if t["status"] == "done")
+                pending = sum(1 for t in day_tasks if t["status"] == "pending")
                 pct = int((done / total) * 100) if total else 0
                 week_days.append({
                     "date": dt,
@@ -1619,21 +1664,75 @@ def monthly_calendar(org_id, year=None, month=None):
                     "is_today": dt == today,
                     "total": total,
                     "done": done,
+                    "pending": pending,
                     "pct": pct,
+                })
+                calendar_days.append({
+                    "date": dt.isoformat(),
+                    "weekday": dt.strftime("%A"),
+                    "label": dt.strftime("%a %d %b"),
+                    "is_today": dt == today,
+                    "is_past": dt < today,
+                    "total": total,
+                    "done": done,
+                    "pending": pending,
+                    "pct": pct,
+                    "tasks": [
+                        {
+                            "id": t["id"],
+                            "platform_id": t["platform_id"],
+                            "name": t["name"],
+                            "title": t.get("title") or "",
+                            "format": t.get("format") or "",
+                            "best_time": t.get("best_time") or "",
+                            "tier": t.get("tier") or "",
+                            "status": t.get("status") or "pending",
+                            "has_content": bool(t.get("has_content")),
+                        }
+                        for t in day_tasks
+                    ],
                 })
         weeks.append(week_days)
 
     orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
     current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
-    platforms = db.execute(
+    platform_rows = db.execute(
         "SELECT * FROM platforms WHERE org_id = ? ORDER BY tier, name",
         (org_id,),
     ).fetchall()
+    platforms = [dict(p) for p in platform_rows]
+    active_platform_count = sum(1 for p in platforms if p.get("active"))
+
+    all_tasks = [t for arr in tasks_by_date.values() for t in arr]
+    month_stats = {
+        "total": len(all_tasks),
+        "done": sum(1 for t in all_tasks if t["status"] == "done"),
+        "pending": sum(1 for t in all_tasks if t["status"] == "pending"),
+        "skipped": sum(1 for t in all_tasks if t["status"] == "skip"),
+        "drafted": sum(1 for t in all_tasks if t.get("has_content")),
+        "active_platforms": active_platform_count,
+    }
+    month_stats["pct"] = (
+        int((month_stats["done"] / month_stats["total"]) * 100) if month_stats["total"] else 0
+    )
+    tiers = sorted({p.get("tier") or "Uncategorized" for p in platforms})
+    platforms_data = [
+        {
+            "id": p["id"],
+            "name": p.get("name") or "",
+            "format": p.get("format") or "",
+            "tier": p.get("tier") or "",
+            "active": bool(p.get("active")),
+        }
+        for p in platforms
+    ]
     return render_template(
         "monthly_calendar.html",
         year=year, month=month, month_name=month_name[month],
         weeks=weeks, prev=prev_month, next=next_month, today=today,
         orgs=orgs, current_org=current, org_id=org_id, platforms=platforms,
+        month_stats=month_stats, tiers=tiers, platforms_data=platforms_data,
+        calendar_days=calendar_days,
     )
 
 
@@ -1644,15 +1743,25 @@ def calendar(org_id):
         return redirect(url_for("index"))
     session["org_id"] = org_id
     today = date.today()
-    start = today - timedelta(days=today.weekday())
+    start_arg = request.args.get("start")
+    if start_arg:
+        try:
+            anchor = parse_iso_date(start_arg, "start")
+        except ValueError:
+            anchor = today
+    else:
+        anchor = today
+    start = anchor - timedelta(days=anchor.weekday())
+    end = start + timedelta(days=6)
     days = []
     for i in range(7):
         d = start + timedelta(days=i)
         ensure_tasks_for_date(org_id, d.isoformat())
-        day_tasks = (
+        rows = (
             db.execute(
                 """
-                SELECT dt.id, dt.status, dt.content, p.name, p.format, p.tier, p.default_content,
+                SELECT dt.id, dt.task_date, dt.status, dt.title, dt.content,
+                       p.id AS platform_id, p.name, p.format, p.tier, p.default_content,
                        COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time
                 FROM daily_tasks dt
                 JOIN platforms p ON p.id = dt.platform_id
@@ -1663,11 +1772,47 @@ def calendar(org_id):
             )
             .fetchall()
         )
-        days.append({"date": d.isoformat(), "label": d.strftime("%a %b %d"), "tasks": day_tasks})
+        day_tasks = []
+        for r in rows:
+            t = dict(r)
+            t["has_content"] = bool(t.get("content") and t.get("content") != t.get("default_content"))
+            day_tasks.append(t)
+        total = len(day_tasks)
+        done = sum(1 for t in day_tasks if t["status"] == "done")
+        pending = sum(1 for t in day_tasks if t["status"] == "pending")
+        days.append({
+            "date": d.isoformat(),
+            "label": d.strftime("%a %b %d"),
+            "weekday": d.strftime("%A"),
+            "short": d.strftime("%a"),
+            "day_num": d.strftime("%d"),
+            "month": d.strftime("%b"),
+            "is_today": d == today,
+            "is_past": d < today,
+            "tasks": day_tasks,
+            "total": total,
+            "done": done,
+            "pending": pending,
+            "pct": int((done / total) * 100) if total else 0,
+        })
     orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
     current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
-    return render_template("calendar.html", days=days, week_start=start.isoformat(),
-                           orgs=orgs, current_org=current, org_id=org_id)
+    platforms = db.execute(
+        "SELECT * FROM platforms WHERE org_id = ? ORDER BY tier, name",
+        (org_id,),
+    ).fetchall()
+    prev_week = start - timedelta(days=7)
+    next_week = start + timedelta(days=7)
+    if start.month == end.month:
+        week_label = f"{start.strftime('%b %d')} – {end.strftime('%d, %Y')}"
+    else:
+        week_label = f"{start.strftime('%b %d')} – {end.strftime('%b %d, %Y')}"
+    return render_template(
+        "calendar.html", days=days, week_start=start.isoformat(),
+        week_label=week_label, prev_week=prev_week, next_week=next_week,
+        today=today, platforms=platforms,
+        orgs=orgs, current_org=current, org_id=org_id,
+    )
 
 
 SCHEDULER_TASK_SQL = """
@@ -1828,14 +1973,114 @@ def platforms(org_id):
     if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
         return redirect(url_for("index"))
     session["org_id"] = org_id
-    platforms = db.execute(
-        "SELECT * FROM platforms WHERE org_id = ? ORDER BY tier, name",
+    today = date.today()
+    platform_rows = db.execute(
+        "SELECT * FROM platforms WHERE org_id = ? ORDER BY tier, name, id",
         (org_id,),
     ).fetchall()
+
+    stats_rows = db.execute(
+        """
+        SELECT platform_id,
+               COUNT(*) AS scheduled_count,
+               SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS completed_count,
+               SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
+               SUM(CASE WHEN status = 'skip' THEN 1 ELSE 0 END) AS skipped_count,
+               MAX(CASE WHEN status = 'done' THEN task_date END) AS last_completed
+        FROM daily_tasks
+        WHERE org_id = ? AND deleted = 0 AND task_date IS NOT NULL
+        GROUP BY platform_id
+        """,
+        (org_id,),
+    ).fetchall()
+    stats = {row["platform_id"]: dict(row) for row in stats_rows}
+
+    next_rows = db.execute(
+        """
+        SELECT platform_id, MIN(task_date) AS next_scheduled
+        FROM daily_tasks
+        WHERE org_id = ? AND deleted = 0 AND task_date IS NOT NULL AND task_date >= ?
+        GROUP BY platform_id
+        """,
+        (org_id, today.isoformat()),
+    ).fetchall()
+    next_map = {row["platform_id"]: row["next_scheduled"] for row in next_rows}
+
+    horizon = (today + timedelta(days=30)).isoformat()
+    scheduled_30 = db.execute(
+        "SELECT COUNT(*) AS c FROM daily_tasks "
+        "WHERE org_id = ? AND deleted = 0 AND task_date BETWEEN ? AND ?",
+        (org_id, today.isoformat(), horizon),
+    ).fetchone()["c"]
+
+    platform_list = []
+    for row in platform_rows:
+        p = dict(row)
+        s = stats.get(p["id"], {})
+        p["scheduled_count"] = s.get("scheduled_count") or 0
+        p["completed_count"] = s.get("completed_count") or 0
+        p["pending_count"] = s.get("pending_count") or 0
+        p["skipped_count"] = s.get("skipped_count") or 0
+        p["last_completed"] = s.get("last_completed")
+        p["next_scheduled"] = next_map.get(p["id"])
+        p["has_content"] = bool(p.get("default_content"))
+        match = re.search(r"\d+", p.get("tier") or "")
+        p["tier_num"] = int(match.group()) if match else 0
+        platform_list.append(p)
+
+    active_count = sum(1 for p in platform_list if p["active"])
+    inactive_count = len(platform_list) - active_count
+    tier1_count = sum(1 for p in platform_list if p["tier_num"] == 1)
+    kpis = {
+        "total": len(platform_list),
+        "active": active_count,
+        "paused": inactive_count,
+        "tier1": tier1_count,
+        "scheduled_30": scheduled_30,
+    }
+
+    tier_groups = {}
+    for p in platform_list:
+        tier_groups.setdefault(p["tier_num"] or 0, []).append(p)
+    tier_meta = {
+        1: {"title": "Tier 1", "sub": "Daily channels"},
+        2: {"title": "Tier 2", "sub": "Weekly channels"},
+        3: {"title": "Tier 3", "sub": "As-needed channels"},
+    }
+
+    freq_counts = {}
+    for p in platform_list:
+        key = (p.get("frequency") or "Unspecified").strip() or "Unspecified"
+        freq_counts[key] = freq_counts.get(key, 0) + 1
+    freq_rows = [
+        {"label": label, "count": count}
+        for label, count in sorted(freq_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    tier_rows = [
+        {
+            "num": num,
+            "title": tier_meta.get(num, {}).get("title", f"Tier {num}" if num else "Uncategorized"),
+            "sub": tier_meta.get(num, {}).get("sub", "Other channels"),
+            "count": len(items),
+        }
+        for num, items in sorted(tier_groups.items())
+    ]
+
     orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
     current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
-    return render_template("platforms.html", platforms=platforms, orgs=orgs,
-                           current_org=current, org_id=org_id)
+    return render_template(
+        "platforms.html",
+        platforms=platform_list,
+        platform_tier_groups=tier_groups,
+        tier_meta=tier_meta,
+        tier_rows=tier_rows,
+        freq_rows=freq_rows,
+        kpis=kpis,
+        today=today,
+        orgs=orgs,
+        current_org=current,
+        org_id=org_id,
+    )
 
 
 @app.route("/org/<int:org_id>/ideas")
@@ -2725,6 +2970,13 @@ def update_task(task_id):
             except ValueError as exc:
                 return jsonify({"error": str(exc)}), 400
         data["task_date"] = target_date
+
+    if (
+        target_date is not None
+        and target_date < date.today().isoformat()
+        and target_date != exists["task_date"]
+    ):
+        return jsonify({"error": "tasks cannot be moved to past dates"}), 409
 
     target_platform_id = exists["platform_id"]
     if "platform_id" in data:
