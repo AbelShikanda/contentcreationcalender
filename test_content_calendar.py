@@ -27,7 +27,7 @@ def test_api_task_get_returns_data():
     # Find an existing task
     with app_module.app.app_context():
         db = app_module.get_db()
-        task = db.execute("SELECT id FROM daily_tasks LIMIT 1").fetchone()
+        task = db.execute("SELECT id FROM daily_tasks WHERE deleted = 0 LIMIT 1").fetchone()
     if task is None:
         # Create one
         resp = client.post("/api/tasks", json={"task_date": "2026-12-25", "platform_id": 1})
@@ -55,7 +55,7 @@ def test_api_task_post_save_works():
     # Find/create a task
     with app_module.app.app_context():
         db = app_module.get_db()
-        task = db.execute("SELECT id FROM daily_tasks LIMIT 1").fetchone()
+        task = db.execute("SELECT id FROM daily_tasks WHERE deleted = 0 LIMIT 1").fetchone()
     if task is None:
         resp = client.post("/api/tasks", json={"task_date": "2026-12-25", "platform_id": 1})
         task_id = resp.get_json()["id"]
@@ -341,6 +341,94 @@ def test_move_task_between_dates_and_conflicts():
         db.commit()
 
 
+def test_task_title_and_platform_change():
+    """Tasks should save titles and support validated platform changes."""
+    client = app_module.app.test_client()
+    day = "2098-10-01"
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        db.execute("DELETE FROM daily_tasks WHERE task_date = ?", (day,))
+        db.commit()
+
+    created = client.post("/api/tasks", json={"task_date": day, "platform_id": 2})
+    assert created.status_code == 200, created.get_data(as_text=True)
+    task_id = created.get_json()["id"]
+
+    saved = client.post(f"/api/task/{task_id}", json={"title": "Premium working title", "content": "Draft body"})
+    assert saved.status_code == 200, saved.get_data(as_text=True)
+    detail = client.get(f"/api/task/{task_id}").get_json()
+    assert detail["title"] == "Premium working title"
+    assert detail["platform_id"] == 2
+
+    moved = client.post(f"/api/task/{task_id}", json={"platform_id": 3})
+    assert moved.status_code == 200, moved.get_data(as_text=True)
+    detail = client.get(f"/api/task/{task_id}").get_json()
+    assert detail["platform_id"] == 3
+    assert detail["name"] == "LinkedIn"
+
+    clash_task = client.post("/api/tasks", json={"task_date": day, "platform_id": 2})
+    assert clash_task.status_code == 200, clash_task.get_data(as_text=True)
+    clash = client.post(f"/api/task/{task_id}", json={"platform_id": 2})
+    assert clash.status_code == 409
+    assert clash.get_json()["conflict"] == "platform"
+
+    invalid = client.post(f"/api/task/{task_id}", json={"platform_id": 999999})
+    assert invalid.status_code == 400
+
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        db.execute("DELETE FROM daily_tasks WHERE task_date = ?", (day,))
+        db.commit()
+
+
+def test_manual_revision_roundtrip():
+    """Manual revisions should snapshot the current task content."""
+    client = app_module.app.test_client()
+    day = "2098-10-02"
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        db.execute("DELETE FROM daily_tasks WHERE task_date = ?", (day,))
+        db.commit()
+
+    created = client.post("/api/tasks", json={"task_date": day, "platform_id": 2})
+    task_id = created.get_json()["id"]
+    client.post(f"/api/task/{task_id}", json={"title": "Snapshot title", "content": "Snapshot body", "notes": "Snapshot notes"})
+    revision = client.post(f"/api/task/{task_id}/revisions", json={"description": "Before edits"})
+    assert revision.status_code == 200, revision.get_data(as_text=True)
+    assert revision.get_json()["version"] == 1
+
+    history = client.get(f"/api/task/{task_id}/generation-history").get_json()["history"]
+    assert len(history) == 1
+    row = history[0]
+    ctx = app_module.json.loads(row["context_snapshot"])
+    content = app_module.json.loads(row["generated_content"])
+    assert ctx["manual_revision"] is True
+    assert ctx["description"] == "Before edits"
+    assert content["title"] == "Snapshot title"
+    assert content["main_content"] == "Snapshot body"
+    assert content["notes"] == "Snapshot notes"
+
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        db.execute("DELETE FROM content_generation_history WHERE task_id = ?", (task_id,))
+        db.execute("DELETE FROM daily_tasks WHERE task_date = ?", (day,))
+        db.commit()
+
+
+def test_calendar_contains_premium_editor_drawer():
+    """Monthly calendar should render the editor drawer workspace."""
+    client = app_module.app.test_client()
+    resp = client.get("/org/1/monthly-calendar")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    for text in (
+        "editor-drawer-panel", "Content information", "AI content generation",
+        "Publishing status", "Scheduling", "Revision history",
+        "drawer-platform-select", "drawer-time", "drawer-title-input",
+        'data-picker-target="drawer-date-input"', 'data-picker-target="drawer-time"',
+    ):
+        assert text in body, f"Missing editor drawer element: {text}"
+
 
 def test_settings_page_loads():
     """Settings page should show organization, generation and danger sections."""
@@ -371,6 +459,119 @@ def test_generation_settings_roundtrip():
     )
 
 
+def test_scheduler_api_and_unscheduled_roundtrip():
+    """Scheduler API should move real tasks between backlog and dated weeks."""
+    client = app_module.app.test_client()
+    day = "2098-11-03"
+    end = "2098-11-09"
+
+    def cleanup(task_id=None):
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            if task_id:
+                db.execute("DELETE FROM daily_tasks WHERE id = ?", (task_id,))
+            db.execute(
+                "DELETE FROM daily_tasks WHERE task_date BETWEEN ? AND ?",
+                (day, end),
+            )
+            db.commit()
+
+    cleanup()
+    task_id = None
+    try:
+        created = client.post(
+            "/api/tasks",
+            json={"platform_id": 2, "title": "Scheduler backlog test", "content": "Backlog body"},
+        )
+        assert created.status_code == 200, created.get_data(as_text=True)
+        task_id = created.get_json()["id"]
+
+        detail = client.get(f"/api/task/{task_id}").get_json()
+        assert detail["task_date"] is None
+
+        payload = client.get(f"/api/scheduler?start={day}&end={end}").get_json()
+        assert payload["start"] == day
+        assert payload["end"] == end
+        assert len(payload["weeks"]) == 1
+        assert len(payload["weeks"][0]["days"]) == 7
+        assert task_id in [task["id"] for task in payload["unscheduled"]]
+        assert payload["unscheduled_count"] >= 1
+
+        scheduled = client.post(f"/api/task/{task_id}", json={"task_date": day})
+        assert scheduled.status_code == 200, scheduled.get_data(as_text=True)
+        assert client.get(f"/api/task/{task_id}").get_json()["task_date"] == day
+
+        payload = client.get(f"/api/scheduler?start={day}&end={end}").get_json()
+        day_tasks = payload["weeks"][0]["days"][0]["tasks"]
+        assert task_id in [task["id"] for task in day_tasks]
+        assert task_id not in [task["id"] for task in payload["unscheduled"]]
+
+        unscheduled = client.post(f"/api/task/{task_id}", json={"task_date": None})
+        assert unscheduled.status_code == 200, unscheduled.get_data(as_text=True)
+        assert client.get(f"/api/task/{task_id}").get_json()["task_date"] is None
+
+        payload = client.get(f"/api/scheduler?start={day}&end={end}").get_json()
+        assert task_id in [task["id"] for task in payload["unscheduled"]]
+    finally:
+        cleanup(task_id)
+
+
+def test_unscheduled_task_validates_best_time():
+    """Unscheduled tasks must still reject malformed best_time values."""
+    client = app_module.app.test_client()
+    task_id = None
+    try:
+        created = client.post(
+            "/api/tasks",
+            json={"platform_id": 2, "title": "Unscheduled time validation"},
+        )
+        assert created.status_code == 200, created.get_data(as_text=True)
+        task_id = created.get_json()["id"]
+
+        invalid = client.post(f"/api/task/{task_id}", json={"best_time": "25:99"})
+        assert invalid.status_code == 400
+
+        valid = client.post(f"/api/task/{task_id}", json={"best_time": "08:15"})
+        assert valid.status_code == 200, valid.get_data(as_text=True)
+        assert client.get(f"/api/task/{task_id}").get_json()["best_time"] == "08:15"
+    finally:
+        if task_id:
+            client.delete(f"/api/task/{task_id}")
+
+
+def test_scheduler_page_loads_weekly_board():
+    """Scheduler should render the weekly board and shared task drawer."""
+    client = app_module.app.test_client()
+    start = "2098-11-10"
+    end = "2098-11-16"
+
+    def cleanup():
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            db.execute(
+                "DELETE FROM daily_tasks WHERE task_date BETWEEN ? AND ?",
+                (start, end),
+            )
+            db.commit()
+
+    cleanup()
+    try:
+        resp = client.get(f"/org/1/scheduler?start={start}&end={end}")
+        assert resp.status_code == 200
+        body = resp.get_data(as_text=True)
+        for text in (
+            "Weekly scheduling board",
+            "Unscheduled",
+            'id="scheduler-app"',
+            'id="scheduler-board"',
+            "task_drawer.js",
+            "Content information",
+        ):
+            assert text in body, f"Missing scheduler element: {text}"
+    finally:
+        cleanup()
+
+
 if __name__ == "__main__":
     tests = [
         test_calendar_page_loads,
@@ -393,8 +594,14 @@ if __name__ == "__main__":
         test_agenda_page_loads,
         test_day_view_loads,
         test_move_task_between_dates_and_conflicts,
+        test_task_title_and_platform_change,
+        test_manual_revision_roundtrip,
+        test_calendar_contains_premium_editor_drawer,
         test_settings_page_loads,
         test_generation_settings_roundtrip,
+        test_scheduler_api_and_unscheduled_roundtrip,
+        test_unscheduled_task_validates_best_time,
+        test_scheduler_page_loads_weekly_board,
     ]
 
     passed = 0

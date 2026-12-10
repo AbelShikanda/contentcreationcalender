@@ -1,0 +1,318 @@
+<!-- Task details drawer -->
+<div id="task-drawer" class="drawer editor-drawer" aria-hidden="true">
+  <div class="drawer-backdrop" onclick="requestCloseTaskDrawer()"></div>
+  <div class="drawer-panel editor-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <header class="editor-header">
+      <div class="editor-breadcrumb" id="editor-breadcrumb">
+        <span id="editor-date-crumb">Date</span>
+        <span class="editor-crumb-sep">/</span>
+        <span id="editor-platform-crumb">Platform</span>
+        <span class="editor-readonly" id="editor-readonly" hidden>Read only</span>
+      </div>
+      <div class="editor-title-row">
+        <div class="editor-title-wrap">
+          <h2 id="drawer-title">Task</h2>
+          <div class="editor-subline">
+            <span id="drawer-status" class="badge status-pending">pending</span>
+            <span class="editor-dot"></span>
+            <span id="drawer-save-summary">Calendar task</span>
+          </div>
+        </div>
+        <div class="editor-header-actions">
+          <span class="editor-unsaved" id="drawer-unsaved" hidden>Unsaved changes</span>
+          <span class="editor-save-state" id="drawer-save-state" aria-live="polite"></span>
+          <button type="button" class="btn btn-sm editor-props-btn" onclick="openDrawerProperties()">Properties</button>
+          <button type="button" class="btn btn-sm" onclick="openPreview()">Preview</button>
+          <button type="button" class="btn btn-sm" id="save-draft-btn" onclick="saveTask('draft')">Save draft</button>
+          <div class="editor-split">
+            <button type="button" class="btn editor-primary" id="schedule-btn" onclick="saveTask('schedule')">Schedule</button>
+            <button type="button" class="editor-split-toggle" id="schedule-menu-btn" aria-label="More save options" aria-haspopup="true" aria-expanded="false" onclick="toggleScheduleMenu(event)">▾</button>
+            <div class="editor-menu" id="schedule-menu" hidden>
+              <button type="button" onclick="saveTask('schedule')">Save &amp; close</button>
+              <button type="button" onclick="saveTask('done')">Save &amp; mark done</button>
+            </div>
+          </div>
+          <button type="button" class="editor-close" onclick="requestCloseTaskDrawer()" aria-label="Close editor">×</button>
+        </div>
+      </div>
+      <input type="hidden" id="drawer-id">
+    </header>
+
+    <div class="editor-layout">
+      <section class="editor-main">
+        <div class="editor-tabs" role="tablist" aria-label="Editor sections">
+          <button type="button" class="editor-tab active" data-editor-tab="content" role="tab" aria-selected="true">Content</button>
+          <button type="button" class="editor-tab" data-editor-tab="media" role="tab" aria-selected="false">Media</button>
+          <button type="button" class="editor-tab" data-editor-tab="revisions" role="tab" aria-selected="false">Revisions</button>
+        </div>
+
+        <div class="editor-scroll" id="editor-scroll">
+          <div class="editor-pane active" data-editor-pane="content">
+            <div class="editor-intro">
+              <p>Shape the draft, then schedule it back onto the content calendar.</p>
+            </div>
+
+            <section class="editor-section">
+              <div class="editor-section-head">
+                <h3>Content information</h3>
+                <span class="editor-kicker">Task #<span id="editor-task-number">—</span></span>
+              </div>
+              <label class="editor-label" for="drawer-title-input">Content title</label>
+              <input type="text" id="drawer-title-input" class="editor-input editor-title-input" placeholder="Give this content a working title" autocomplete="off">
+              <div class="editor-info-grid">
+                <div class="editor-info-card"><span>Platform</span><strong id="drawer-platform">—</strong></div>
+                <div class="editor-info-card"><span>Format</span><strong id="drawer-format">—</strong></div>
+                <div class="editor-info-card"><span>Priority</span><strong><span id="drawer-tier" class="tier">—</span></strong></div>
+                <div class="editor-info-card"><span>Last saved</span><strong id="drawer-last-saved">—</strong></div>
+              </div>
+            </section>
+
+            <section class="editor-section editor-writing">
+              <div class="editor-section-head">
+                <h3>Body</h3>
+                <span class="editor-count" id="editor-count">0 words · 0 characters</span>
+              </div>
+              <div class="editor-toolbar" role="toolbar" aria-label="Content formatting">
+                <button type="button" class="editor-tool" data-editor-cmd="bold" title="Bold" aria-label="Bold"><strong>B</strong></button>
+                <button type="button" class="editor-tool" data-editor-cmd="italic" title="Italic" aria-label="Italic"><em>I</em></button>
+                <button type="button" class="editor-tool" data-editor-cmd="underline" title="Underline" aria-label="Underline"><u>U</u></button>
+                <span class="editor-tool-sep"></span>
+                <button type="button" class="editor-tool" data-editor-cmd="heading" title="Heading" aria-label="Heading">H2</button>
+                <button type="button" class="editor-tool" data-editor-cmd="bullet" title="Bullet list" aria-label="Bullet list">• List</button>
+                <button type="button" class="editor-tool" data-editor-cmd="numbered" title="Numbered list" aria-label="Numbered list">1. List</button>
+                <span class="editor-tool-sep"></span>
+                <button type="button" class="editor-tool" data-editor-cmd="link" title="Insert link" aria-label="Insert link">Link</button>
+                <button type="button" class="editor-tool" data-editor-cmd="image" title="Insert image" aria-label="Insert image">Image</button>
+                <span class="editor-tool-sep"></span>
+                <button type="button" class="editor-tool" data-editor-cmd="undo" title="Undo" aria-label="Undo">↶</button>
+                <button type="button" class="editor-tool" data-editor-cmd="redo" title="Redo" aria-label="Redo">↷</button>
+              </div>
+              <textarea id="drawer-content" class="content-input editor-textarea" rows="16" placeholder="Write the draft here, or generate a first pass with AI below..." spellcheck="true"></textarea>
+              <div class="editor-editor-foot">
+                <span>Markdown formatting is preserved.</span>
+                <button type="button" class="editor-text-btn" onclick="copyDrawerContent()">Copy content</button>
+              </div>
+            </section>
+
+            <section class="editor-section ai-panel" id="ai-panel">
+              <div class="editor-section-head">
+                <div>
+                  <h3>AI content generation</h3>
+                  <p class="editor-sub">Uses this organization's knowledge base and current intelligence.</p>
+                </div>
+                <span class="ai-status" id="gen-status">Idle</span>
+              </div>
+              <div class="editor-actions">
+                <button type="button" class="btn editor-primary" id="generate-content-btn" onclick="generateContent()">Generate content</button>
+                <button type="button" class="btn btn-sm" id="apply-generated-btn" onclick="applyGeneratedContent()" hidden>Apply generated content</button>
+                <button type="button" class="btn btn-sm" id="regenerate-btn" onclick="generateContent()" hidden>Regenerate</button>
+              </div>
+              <div id="drawer-generation-preview" class="ai-preview" hidden>
+                <div class="ai-preview-head">
+                  <span>Generated draft · v<span id="gen-version">1</span></span>
+                  <span id="gen-quality" class="editor-kicker"></span>
+                </div>
+                <div id="gen-warnings" class="ai-warning"></div>
+                <div id="gen-content" class="ai-preview-body"></div>
+                <div id="gen-meta" class="editor-kicker"></div>
+              </div>
+            </section>
+          </div>
+
+          <div class="editor-pane" data-editor-pane="media">
+            <section class="editor-section">
+              <div class="editor-section-head">
+                <h3>Media &amp; references</h3>
+                <span class="editor-kicker">Linked asset</span>
+              </div>
+              <p class="editor-sub">Attach one reference link, then insert images or links directly into the body.</p>
+              <label class="editor-label" for="drawer-link">Reference link / media URL</label>
+              <input type="url" id="drawer-link" class="editor-input" placeholder="https://...">
+              <div class="editor-actions">
+                <button type="button" class="btn btn-sm" onclick="insertImageIntoContent()">Insert image into content</button>
+                <button type="button" class="btn btn-sm" onclick="openReferenceLink()">Open reference</button>
+              </div>
+              <div id="media-preview" class="media-preview editor-empty">No media reference yet.</div>
+            </section>
+            <section class="editor-section">
+              <div class="editor-section-head">
+                <h3>Media concept</h3>
+                <button type="button" class="editor-text-btn" onclick="copyMediaConcept()">Copy</button>
+              </div>
+              <div id="media-concept" class="media-concept editor-empty">No generated media concept yet.</div>
+            </section>
+          </div>
+
+          <div class="editor-pane" data-editor-pane="revisions">
+            <section class="editor-section">
+              <div class="editor-section-head">
+                <div>
+                  <h3>Revision history</h3>
+                  <p class="editor-sub">Generated drafts and manual snapshots are saved per task.</p>
+                </div>
+              </div>
+              <div class="revision-create">
+                <input type="text" id="revision-description" class="editor-input" placeholder="Describe this revision (optional)" autocomplete="off">
+                <button type="button" class="btn editor-primary" onclick="createRevision()">Create revision</button>
+              </div>
+              <div id="revision-list" class="revision-list">
+                <div class="editor-empty">No revisions yet.</div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <aside class="editor-properties" id="editor-properties" aria-label="Content properties">
+        <div class="properties-head">
+          <h3>Properties</h3>
+          <button type="button" class="properties-close" onclick="closeDrawerProperties()" aria-label="Close properties">×</button>
+        </div>
+        <div class="properties-scroll">
+          <details class="prop-section" open>
+            <summary>Publishing status</summary>
+            <div class="prop-body">
+              <label class="prop-field">Status
+                <select id="drawer-status-select" class="editor-input">
+                  <option value="pending">Pending</option>
+                  <option value="done">Done</option>
+                  <option value="skip">Skipped</option>
+                </select>
+              </label>
+              <div class="prop-row"><span>Publication date</span><strong id="prop-date">—</strong></div>
+              <div class="prop-row"><span>Publication time</span><strong id="prop-time">—</strong></div>
+              <div class="prop-row"><span>Platform</span><strong id="prop-platform">—</strong></div>
+              <div class="prop-row"><span>Readiness</span><strong id="drawer-readiness">Needs content</strong></div>
+            </div>
+          </details>
+
+          <details class="prop-section" open>
+            <summary>Scheduling</summary>
+            <div class="prop-body">
+              <div class="prop-field">
+                <label for="drawer-date-input">Date</label>
+                <span class="editor-picker-field">
+                  <input type="date" id="drawer-date-input" class="editor-input">
+                  <button type="button" class="editor-picker-btn" data-picker-target="drawer-date-input" aria-label="Open date picker" title="Open date picker">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                  </button>
+                </span>
+              </div>
+              <div class="prop-field">
+                <label for="drawer-time">Time</label>
+                <span class="editor-picker-field">
+                  <input type="time" id="drawer-time" class="editor-input" step="60">
+                  <button type="button" class="editor-picker-btn" data-picker-target="drawer-time" aria-label="Open time picker" title="Open time picker">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                  </button>
+                </span>
+              </div>
+              <label class="prop-field">Platform
+                <select id="drawer-platform-select" class="editor-input">
+                  {% for p in platforms %}
+                  <option value="{{ p.id }}" data-format="{{ p.format or '' }}" data-tier="{{ p.tier or '' }}">{{ p.name }}{% if p.format %} — {{ p.format }}{% endif %}</option>
+                  {% endfor %}
+                </select>
+              </label>
+              <p class="prop-hint">Each time can only be used once per day for this organization.</p>
+            </div>
+          </details>
+
+          <details class="prop-section">
+            <summary>Content properties</summary>
+            <div class="prop-body">
+              <div class="prop-row"><span>Format</span><strong id="drawer-format-prop">—</strong></div>
+              <div class="prop-row"><span>Priority tier</span><strong id="drawer-tier-prop">—</strong></div>
+              <div class="prop-row"><span>Platform</span><strong id="drawer-platform-prop">—</strong></div>
+              <div class="prop-row"><span>Source</span><strong>Content calendar</strong></div>
+            </div>
+          </details>
+
+          <details class="prop-section">
+            <summary>Revision history</summary>
+            <div class="prop-body">
+              <label class="prop-field">Revision description
+                <input type="text" id="revision-description-sidebar" class="editor-input" placeholder="Optional description" autocomplete="off">
+              </label>
+              <button type="button" class="btn btn-sm editor-primary" style="width:100%;" onclick="createRevision()">Create revision</button>
+              <div id="revision-list-sidebar" class="revision-list revision-list-compact">
+                <div class="editor-empty">No revisions yet.</div>
+              </div>
+            </div>
+          </details>
+
+          <details class="prop-section">
+            <summary>Additional information</summary>
+            <div class="prop-body">
+              <label class="prop-field">Internal notes
+                <textarea id="drawer-notes" class="content-input" rows="4" placeholder="Private notes for this task"></textarea>
+              </label>
+              <div class="prop-row"><span>Organization</span><strong>{{ current_org.name if current_org else '' }}</strong></div>
+              <div class="prop-row"><span>Source</span><strong>Content calendar</strong></div>
+            </div>
+          </details>
+
+          <div class="property-danger">
+            <button type="button" class="btn btn-sm editor-danger" onclick="deleteFromDrawer()">Delete task</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+    <div class="editor-mobile-backdrop" onclick="closeDrawerProperties()"></div>
+  </div>
+</div>
+
+<!-- Preview modal -->
+<div id="preview-modal" class="modal editor-preview-modal" style="display:none;">
+  <div class="modal-backdrop" onclick="closePreview()"></div>
+  <div class="modal-panel preview-panel" role="dialog" aria-modal="true" aria-labelledby="preview-title">
+    <div class="modal-header">
+      <div>
+        <h3 id="preview-title" style="margin:0;font-size:1.05rem;">Preview</h3>
+        <span id="preview-meta" class="editor-kicker"></span>
+      </div>
+      <button class="btn btn-sm" onclick="closePreview()" aria-label="Close preview">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="preview-body" class="preview-body"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" onclick="closePreview()">Close preview</button>
+    </div>
+  </div>
+</div>
+
+<!-- Delete confirmation modal -->
+<div id="delete-modal" class="modal" style="display:none;">
+  <div class="modal-backdrop" onclick="closeDeleteModal()"></div>
+  <div class="modal-panel">
+    <div class="modal-header">
+      <h3 style="margin:0;font-size:1.1rem;">Confirm Delete</h3>
+      <button class="btn btn-sm" onclick="closeDeleteModal()" style="background:#4b5563;">×</button>
+    </div>
+    <div class="modal-body">
+      <p id="delete-message" style="margin:0 0 1rem 0;">Are you sure you want to remove this platform task?</p>
+    </div>
+    <div class="modal-actions" style="display:flex;gap:0.5rem;justify-content:flex-end;">
+      <button class="btn btn-sm" style="background:#4b5563;" onclick="closeDeleteModal()">Cancel</button>
+      <button class="btn" id="modal-delete-btn" onclick="confirmDeleteFromModal()" style="background:#7f1d1d;">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Save failure modal -->
+<div id="save-error-modal" class="modal" style="display:none;">
+  <div class="modal-backdrop" onclick="closeSaveErrorModal()"></div>
+  <div class="modal-panel">
+    <div class="modal-header">
+      <h3 style="margin:0;font-size:1.1rem;">Save Failed</h3>
+      <button class="btn btn-sm" onclick="closeSaveErrorModal()" style="background:#4b5563;">×</button>
+    </div>
+    <div class="modal-body">
+      <p id="save-error-message" style="margin:0 0 1rem 0;"></p>
+    </div>
+    <div class="modal-actions" style="display:flex;justify-content:flex-end;">
+      <button class="btn" onclick="closeSaveErrorModal()">OK</button>
+    </div>
+  </div>
+</div>

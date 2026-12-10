@@ -116,9 +116,10 @@ def init_db():
         CREATE TABLE IF NOT EXISTS daily_tasks (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             org_id INTEGER NOT NULL,
-            task_date TEXT NOT NULL,
+            task_date TEXT,
             platform_id INTEGER NOT NULL,
             status TEXT DEFAULT 'pending',
+            title TEXT DEFAULT '',
             content TEXT DEFAULT '',
             link TEXT DEFAULT '',
             notes TEXT DEFAULT '',
@@ -162,6 +163,7 @@ def init_db():
         ("weekly_plan", "org_id"),
         ("platforms", "default_content"),
         ("daily_tasks", "content"),
+        ("daily_tasks", "title"),
         ("daily_tasks", "best_time"),
     ]:
         try:
@@ -172,6 +174,48 @@ def init_db():
         db.execute("ALTER TABLE daily_tasks ADD COLUMN deleted INTEGER DEFAULT 0")
     except sqlite3.OperationalError:
         pass
+
+    # Unscheduled backlog tasks need a NULL task_date. SQLite cannot drop the
+    # NOT NULL constraint in place, so rebuild the table once when upgrading.
+    task_date_info = next(
+        (row for row in db.execute("PRAGMA table_info(daily_tasks)") if row["name"] == "task_date"),
+        None,
+    )
+    if task_date_info and task_date_info["notnull"]:
+        db.execute("PRAGMA foreign_keys = OFF")
+        db.executescript(
+            """
+            BEGIN;
+            CREATE TABLE daily_tasks_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                task_date TEXT,
+                platform_id INTEGER NOT NULL,
+                status TEXT DEFAULT 'pending',
+                content TEXT DEFAULT '',
+                link TEXT DEFAULT '',
+                notes TEXT DEFAULT '',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                best_time TEXT DEFAULT '',
+                deleted INTEGER DEFAULT 0,
+                title TEXT DEFAULT '',
+                UNIQUE(org_id, task_date, platform_id),
+                FOREIGN KEY (org_id) REFERENCES organizations(id),
+                FOREIGN KEY (platform_id) REFERENCES platforms(id)
+            );
+            INSERT INTO daily_tasks_new (
+                id, org_id, task_date, platform_id, status, content, link, notes,
+                created_at, best_time, deleted, title
+            )
+            SELECT id, org_id, task_date, platform_id, status, content, link, notes,
+                   created_at, best_time, deleted, title
+            FROM daily_tasks;
+            DROP TABLE daily_tasks;
+            ALTER TABLE daily_tasks_new RENAME TO daily_tasks;
+            COMMIT;
+            """
+        )
+        db.execute("PRAGMA foreign_keys = ON")
 
     # Phase 1: Company intelligence database foundation (backward-compatible)
     db.executescript(
@@ -1092,54 +1136,156 @@ def calendar(org_id):
                            orgs=orgs, current_org=current, org_id=org_id)
 
 
+SCHEDULER_TASK_SQL = """
+    SELECT dt.id, dt.task_date, dt.status, dt.title, dt.content, dt.link, dt.notes,
+           dt.created_at, p.id AS platform_id, p.name AS platform, p.format, p.tier,
+           p.default_content,
+           COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time
+    FROM daily_tasks dt
+    JOIN platforms p ON p.id = dt.platform_id
+    WHERE dt.org_id = ? AND dt.deleted = 0
+"""
+
+
+def _scheduler_range(args):
+    """Return the requested board range, defaulting to four weeks from Monday."""
+    today = date.today()
+    monday = today - timedelta(days=today.weekday())
+    default_start = monday
+    default_end = monday + timedelta(days=27)
+    start_arg = args.get("start")
+    end_arg = args.get("end")
+    try:
+        if start_arg:
+            start_d = parse_iso_date(start_arg, "start")
+            end_d = parse_iso_date(end_arg, "end") if end_arg else start_d + timedelta(days=27)
+        elif end_arg:
+            end_d = parse_iso_date(end_arg, "end")
+            start_d = end_d - timedelta(days=27)
+        else:
+            start_d, end_d = default_start, default_end
+    except ValueError:
+        start_d, end_d = default_start, default_end
+    if end_d < start_d:
+        start_d, end_d = end_d, start_d
+    if (end_d - start_d).days > 92:
+        end_d = start_d + timedelta(days=92)
+    return start_d, end_d
+
+
+def _scheduler_payload(org_id, start_d, end_d):
+    db = get_db()
+    scheduled_rows = db.execute(
+        SCHEDULER_TASK_SQL
+        + " AND dt.task_date BETWEEN ? AND ? ORDER BY dt.task_date, best_time, p.tier, dt.id",
+        (org_id, start_d.isoformat(), end_d.isoformat()),
+    ).fetchall()
+    unscheduled_rows = db.execute(
+        SCHEDULER_TASK_SQL
+        + " AND dt.task_date IS NULL ORDER BY p.tier, dt.created_at DESC, dt.id DESC",
+        (org_id,),
+    ).fetchall()
+
+    by_date = {}
+    for row in scheduled_rows:
+        task = dict(row)
+        task["is_custom"] = bool(task.get("content") and task.get("content") != task.get("default_content"))
+        by_date.setdefault(task["task_date"], []).append(task)
+
+    unscheduled = []
+    for row in unscheduled_rows:
+        task = dict(row)
+        task["is_custom"] = bool(task.get("content") and task.get("content") != task.get("default_content"))
+        unscheduled.append(task)
+
+    day_count = (end_d - start_d).days + 1
+    all_days = [start_d + timedelta(days=i) for i in range(day_count)]
+    weeks = []
+    for offset in range(0, len(all_days), 7):
+        week_dates = all_days[offset:offset + 7]
+        week_start = week_dates[0]
+        week_end = week_dates[-1]
+        if week_start.month == week_end.month:
+            week_label = f"{week_start.strftime('%b %d')}–{week_end.strftime('%d')}"
+        else:
+            week_label = f"{week_start.strftime('%b %d')}–{week_end.strftime('%b %d')}"
+        days = []
+        total = 0
+        for day in week_dates:
+            tasks = by_date.get(day.isoformat(), [])
+            total += len(tasks)
+            days.append({
+                "iso": day.isoformat(),
+                "weekday": day.strftime("%A"),
+                "short": day.strftime("%a"),
+                "number": day.strftime("%d"),
+                "month": day.strftime("%b"),
+                "label": day.strftime("%A %d"),
+                "is_today": day == date.today(),
+                "is_past": day < date.today(),
+                "tasks": tasks,
+                "count": len(tasks),
+            })
+        weeks.append({
+            "start": week_start.isoformat(),
+            "end": week_end.isoformat(),
+            "label": week_label,
+            "days": days,
+            "count": total,
+        })
+
+    return {
+        "start": start_d.isoformat(),
+        "end": end_d.isoformat(),
+        "prev_start": (start_d - timedelta(days=7)).isoformat(),
+        "next_start": (start_d + timedelta(days=7)).isoformat(),
+        "today": date.today().isoformat(),
+        "weeks": weeks,
+        "unscheduled": unscheduled,
+        "scheduled_count": sum(week["count"] for week in weeks),
+        "unscheduled_count": len(unscheduled),
+    }
+
+
+@app.route("/api/scheduler", methods=["GET"])
+def api_scheduler():
+    org_id = get_current_org_id()
+    if not org_id:
+        return jsonify({"error": "no organization selected"}), 400
+    start_d, end_d = _scheduler_range(request.args)
+    return jsonify(_scheduler_payload(org_id, start_d, end_d))
+
+
 @app.route("/org/<int:org_id>/scheduler")
 def scheduler(org_id):
     db = get_db()
     if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
         return redirect(url_for("index"))
     session["org_id"] = org_id
-    try:
-        start_d = parse_iso_date(request.args.get("start") or date.today().isoformat(), "start")
-        end_d = parse_iso_date(
-            request.args.get("end") or (date.today() + timedelta(days=6)).isoformat(), "end"
-        )
-    except ValueError:
-        start_d = date.today()
-        end_d = start_d + timedelta(days=6)
-    if end_d < start_d:
-        start_d, end_d = end_d, start_d
-    # Guard against accidental multi-year ranges locking up the page.
-    if (end_d - start_d).days > 92:
-        end_d = start_d + timedelta(days=92)
-    start = start_d.isoformat()
-    end = end_d.isoformat()
-    dates = []
+    start_d, end_d = _scheduler_range(request.args)
     cur = start_d
     while cur <= end_d:
         ensure_tasks_for_date(org_id, cur.isoformat())
-        dates.append(cur.isoformat())
         cur += timedelta(days=1)
+    payload = _scheduler_payload(org_id, start_d, end_d)
     platforms = db.execute(
-        "SELECT * FROM platforms WHERE org_id = ? AND active = 1 ORDER BY tier, name",
+        "SELECT * FROM platforms WHERE org_id = ? ORDER BY tier, name",
         (org_id,),
     ).fetchall()
-    tasks_by_date = {}
-    for d in dates:
-        rows = db.execute(
-            """
-            SELECT dt.id, dt.status, dt.content, dt.link, dt.notes, p.name, p.format, p.best_time, p.tier, p.default_content
-            FROM daily_tasks dt
-            JOIN platforms p ON p.id = dt.platform_id
-            WHERE dt.org_id = ? AND dt.task_date = ? AND dt.deleted = 0
-            ORDER BY p.tier, p.best_time
-            """,
-            (org_id, d),
-        ).fetchall()
-        tasks_by_date[d] = [dict(r) for r in rows]
     orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
     current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
-    return render_template("scheduler.html", dates=dates, platforms=platforms, tasks_by_date=tasks_by_date,
-                           start=start, end=end, orgs=orgs, current_org=current, org_id=org_id)
+    return render_template(
+        "scheduler.html",
+        payload=payload,
+        platforms=platforms,
+        start=payload["start"],
+        end=payload["end"],
+        prev_start=payload["prev_start"],
+        next_start=payload["next_start"],
+        orgs=orgs,
+        current_org=current,
+        org_id=org_id,
+    )
 
 
 @app.route("/org/<int:org_id>/platforms")
@@ -1532,9 +1678,10 @@ def create_task():
     platform_id = data.get("platform_id")
     if not org_id or not platform_id:
         return jsonify({"error": "org_id and platform_id required"}), 400
+    raw_date = data.get("task_date")
     try:
-        task_date = parse_iso_date(data.get("task_date"), "task_date").isoformat()
         platform_id = int(platform_id)
+        task_date = None if raw_date in (None, "") else parse_iso_date(raw_date, "task_date").isoformat()
     except (ValueError, TypeError):
         return jsonify({"error": "task_date must be a valid YYYY-MM-DD date"}), 400
     p = db.execute(
@@ -1542,25 +1689,29 @@ def create_task():
     ).fetchone()
     if not p:
         return jsonify({"error": "platform not found"}), 404
-    exists = db.execute(
-        "SELECT id, deleted FROM daily_tasks WHERE org_id = ? AND task_date = ? AND platform_id = ?",
-        (org_id, task_date, platform_id),
-    ).fetchone()
+    title = (data.get("title") or "").strip()
+    content = data.get("content")
+    if content is None:
+        content = p["default_content"] or ""
+    exists = None
+    if task_date is not None:
+        exists = db.execute(
+            "SELECT id, deleted FROM daily_tasks WHERE org_id = ? AND task_date = ? AND platform_id = ?",
+            (org_id, task_date, platform_id),
+        ).fetchone()
     if exists and exists["deleted"]:
         # Un-delete the existing task instead of inserting new
-        content = p["default_content"] or ""
         db.execute(
-            "UPDATE daily_tasks SET deleted = 0, status = 'pending', content = ? WHERE id = ?",
-            (content, exists["id"]),
+            "UPDATE daily_tasks SET deleted = 0, status = 'pending', title = ?, content = ? WHERE id = ?",
+            (title, content, exists["id"]),
         )
         db.commit()
         return jsonify({"ok": True, "id": exists["id"]})
     if exists:
         return jsonify({"error": "task already exists", "id": exists["id"]}), 409
-    content = p["default_content"] or ""
     cur = db.execute(
-        "INSERT INTO daily_tasks (org_id, task_date, platform_id, status, content) VALUES (?, ?, ?, 'pending', ?)",
-        (org_id, task_date, platform_id, content),
+        "INSERT INTO daily_tasks (org_id, task_date, platform_id, status, title, content) VALUES (?, ?, ?, 'pending', ?, ?)",
+        (org_id, task_date, platform_id, title, content),
     )
     db.commit()
     return jsonify({"ok": True, "id": cur.lastrowid})
@@ -1586,8 +1737,8 @@ def update_task(task_id):
     if request.method == "GET":
         r = db.execute(
             """
-            SELECT dt.id, dt.org_id, dt.task_date, dt.status, dt.content, dt.link, dt.notes,
-                   p.id AS platform_id, p.name, p.format,
+            SELECT dt.id, dt.org_id, dt.task_date, dt.status, dt.title, dt.content, dt.link, dt.notes,
+                   dt.created_at, p.id AS platform_id, p.name, p.format,
                    COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time, p.tier
             FROM daily_tasks dt
             JOIN platforms p ON p.id = dt.platform_id
@@ -1605,7 +1756,8 @@ def update_task(task_id):
         return jsonify(payload)
     data = request.get_json(silent=True) or {}
     exists = db.execute(
-        "SELECT id, org_id, task_date FROM daily_tasks WHERE id = ? AND deleted = 0", (task_id,)
+        "SELECT id, org_id, task_date, platform_id FROM daily_tasks WHERE id = ? AND deleted = 0",
+        (task_id,),
     ).fetchone()
     if not exists:
         return jsonify({"error": "not found"}), 404
@@ -1617,15 +1769,39 @@ def update_task(task_id):
 
     target_date = exists["task_date"]
     if "task_date" in data:
-        try:
-            target_date = parse_iso_date(data.get("task_date"), "task_date").isoformat()
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
+        raw_date = data.get("task_date")
+        if raw_date in (None, ""):
+            target_date = None
+        else:
+            try:
+                target_date = parse_iso_date(raw_date, "task_date").isoformat()
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
         data["task_date"] = target_date
+
+    target_platform_id = exists["platform_id"]
+    if "platform_id" in data:
+        try:
+            target_platform_id = int(data.get("platform_id"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "invalid platform_id"}), 400
+        target_platform = db.execute(
+            "SELECT id, best_time FROM platforms WHERE id = ? AND org_id = ?",
+            (target_platform_id, exists["org_id"]),
+        ).fetchone()
+        if not target_platform:
+            return jsonify({"error": "invalid platform"}), 400
+        target_platform_default = target_platform["best_time"] or ""
+        data["platform_id"] = target_platform_id
+    else:
+        target_platform = db.execute(
+            "SELECT best_time FROM platforms WHERE id = ?", (exists["platform_id"],)
+        ).fetchone()
+        target_platform_default = (target_platform["best_time"] if target_platform else "") or ""
 
     source = db.execute(
         """
-        SELECT dt.platform_id, p.best_time AS platform_default,
+        SELECT dt.platform_id, dt.best_time AS task_time,
                COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS effective_time
         FROM daily_tasks dt
         JOIN platforms p ON p.id = dt.platform_id
@@ -1633,12 +1809,19 @@ def update_task(task_id):
         """,
         (task_id,),
     ).fetchone()
+    source_platform = db.execute(
+        "SELECT best_time FROM platforms WHERE id = ?", (source["platform_id"],)
+    ).fetchone() if source else None
+    source_default = (source_platform["best_time"] if source_platform else "") or ""
+
+    date_changed = target_date != exists["task_date"]
+    platform_changed = target_platform_id != exists["platform_id"]
 
     deleted_target_id = None
-    if target_date != exists["task_date"]:
+    if target_date is not None and (date_changed or platform_changed):
         target = db.execute(
             "SELECT id, deleted FROM daily_tasks WHERE org_id = ? AND task_date = ? AND platform_id = ?",
-            (exists["org_id"], target_date, source["platform_id"]),
+            (exists["org_id"], target_date, target_platform_id),
         ).fetchone()
         if target and not target["deleted"]:
             return jsonify({
@@ -1648,17 +1831,25 @@ def update_task(task_id):
         if target and target["deleted"]:
             deleted_target_id = target["id"]
 
-    candidate_time = None
     if "best_time" in data:
         value = (data.get("best_time") or "").strip()
         if value and not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", value):
             return jsonify({"error": "best_time must be a valid HH:MM time"}), 400
         data["best_time"] = value
-        candidate_time = value or (source["platform_default"] or "")
-    elif target_date != exists["task_date"]:
-        candidate_time = source["effective_time"] or ""
 
-    if candidate_time:
+    candidate_time = None
+    if target_date is not None:
+        if "best_time" in data:
+            if platform_changed:
+                candidate_time = data["best_time"] or (source["task_time"] if source and source["task_time"] else target_platform_default)
+            else:
+                candidate_time = data["best_time"] or source_default
+        elif platform_changed:
+            candidate_time = (source["task_time"] if source and source["task_time"] else target_platform_default)
+        elif date_changed:
+            candidate_time = (source["effective_time"] if source else "") or ""
+
+    if target_date is not None and candidate_time:
         conflict = db.execute(
             """
             SELECT dt.id, p.name
@@ -1680,7 +1871,7 @@ def update_task(task_id):
 
     fields = []
     vals = []
-    for f in ("status", "content", "link", "notes", "best_time", "task_date"):
+    for f in ("status", "title", "content", "link", "notes", "best_time", "task_date", "platform_id"):
         if f in data:
             fields.append(f + " = ?")
             vals.append(data[f])
@@ -3552,6 +3743,56 @@ def api_generate_content(task_id):
         idea_override=idea_title,
     )
     return jsonify(result)
+
+
+@app.route("/api/task/<int:task_id>/revisions", methods=["POST"])
+def api_create_manual_revision(task_id):
+    db = get_db()
+    task = db.execute(
+        """
+        SELECT org_id, task_date, platform_id, status, title, content, link, notes
+        FROM daily_tasks WHERE id = ? AND deleted = 0
+        """,
+        (task_id,),
+    ).fetchone()
+    if not task:
+        return jsonify({"error": "task not found"}), 404
+    err = require_org_access(task["org_id"])
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    description = (data.get("description") or "").strip()
+    next_row = db.execute(
+        "SELECT COALESCE(MAX(generation_version), 0) AS v FROM content_generation_history WHERE task_id = ?",
+        (task_id,),
+    ).fetchone()
+    version = (next_row["v"] if next_row else 0) + 1
+    now = datetime.utcnow().isoformat()
+    snapshot = {
+        "manual_revision": True,
+        "description": description or f"Manual revision v{version}",
+        "status": task["status"],
+    }
+    content = {
+        "main_content": task["content"] or "",
+        "title": task["title"] or "",
+        "link": task["link"] or "",
+        "notes": task["notes"] or "",
+    }
+    db.execute(
+        """
+        INSERT INTO content_generation_history
+        (org_id, task_id, task_date, platform_id, generation_version, context_snapshot,
+         generated_content, platform_fields, warnings, quality_score, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            task["org_id"], task_id, task["task_date"], task["platform_id"], version,
+            json.dumps(snapshot), json.dumps(content), "{}", "[]", None, now,
+        ),
+    )
+    db.commit()
+    return jsonify({"ok": True, "version": version})
 
 
 @app.route("/api/task/<int:task_id>/generation-history", methods=["GET"])

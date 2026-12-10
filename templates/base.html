@@ -6,7 +6,7 @@
 <title>Content Calendar — {{ current_org.name if current_org else '' }}</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
 <a class="skip-link" href="#main-content">Skip to content</a>
 {% set page_names = {
   'dashboard': 'Dashboard',

@@ -1,152 +1,938 @@
 {% extends "base.html" %}
+{% block body_class %}scheduler-page{% endblock %}
 {% block content %}
-<div class="card">
-  <div class="card-header">
-    <h1>Content Scheduler</h1>
-    <div class="today-chip">Pre-organize content by date.     <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" style="color:#6ea8fe;">← Back to today</a></div>
-  </div>
-
-  <div class="form-row" style="margin-bottom: 1rem;">
-    <label style="font-size:0.9rem;color:#a1a1aa;">From</label>
-    <input type="date" id="start-date" value="{{ start }}">
-    <label style="font-size:0.9rem;color:#a1a1aa;margin-left:0.75rem;">To</label>
-    <input type="date" id="end-date" value="{{ end }}">
-    <button class="btn" id="load-range">Load Range</button>
-    <button class="btn" id="gen-week" style="margin-left:0.5rem;">Generate Next 7 Days</button>
-    <a href="{{ url_for('calendar', org_id=org_id) }}" class="btn" style="margin-left:0.5rem;background:#4b5563;">Weekly Calendar</a>
-  </div>
-
-  <div id="scheduler-grid">
-    {% for d in dates %}
-    <div class="day-block">
-      <div class="day-block-header">{{ d }}</div>
-      <table class="table">
-        <thead>
-          <tr>
-            <th style="width:90px;">Time</th>
-            <th style="width:150px;">Platform</th>
-            <th>Content</th>
-            <th style="width:110px;">Status</th>
-            <th style="width:200px;">Link</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for t in tasks_by_date.get(d, []) %}
-          <tr class="task-row tier-{{ t.tier.split(' ')[-1] }}{% if t.content and t.content != t.default_content %} has-content{% endif %}" data-id="{{ t.id }}">
-            <td class="time-col">{{ t.best_time }}</td>
-            <td><strong>{{ t.name }}</strong> {% if t.content and t.content != t.default_content %}<span class="has-content-dot" title="Customized / generated content"></span>{% endif %}</td>
-            <td><textarea class="content-input" data-id="{{ t.id }}" rows="2">{{ t.content or '' }}</textarea></td>
-            <td><span class="badge badge-{{ t.status }}" data-id="{{ t.id }}">{{ t.status }}</span></td>
-            <td><input type="text" class="link-input" data-id="{{ t.id }}" value="{{ t.link or '' }}" placeholder="post link..."></td>
-          </tr>
-          {% else %}
-          <tr><td colspan="5" style="color:#6b7280;font-style:italic;">No tasks</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
+<div class="scheduler-app" id="scheduler-app">
+  <header class="scheduler-toolbar">
+    <div class="scheduler-heading">
+      <span class="scheduler-eyebrow">Content operations</span>
+      <div class="scheduler-heading-line">
+        <h1>Scheduler</h1>
+        <span class="scheduler-period" id="scheduler-period">{{ start }} – {{ end }}</span>
+      </div>
+      <p>Plan the publishing queue, balance the week, and keep every channel moving.</p>
     </div>
-    {% endfor %}
+    <div class="scheduler-toolbar-actions">
+      <label class="scheduler-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+        <input type="search" id="scheduler-search" placeholder="Search content" autocomplete="off" aria-label="Search scheduled and unscheduled content">
+      </label>
+      <select class="scheduler-select" id="scheduler-platform-filter" aria-label="Filter by platform">
+        <option value="">All platforms</option>
+        {% for p in platforms %}
+        <option value="{{ p.id }}">{{ p.name }}</option>
+        {% endfor %}
+      </select>
+      <select class="scheduler-select" id="scheduler-status-filter" aria-label="Filter by status">
+        <option value="">All statuses</option>
+        <option value="pending">Pending</option>
+        <option value="done">Published</option>
+        <option value="skip">Skipped</option>
+      </select>
+      <select class="scheduler-select" id="scheduler-sort" aria-label="Sort content">
+        <option value="time">Time of day</option>
+        <option value="priority">Priority</option>
+        <option value="platform">Platform</option>
+        <option value="title">Title</option>
+        <option value="newest">Newest</option>
+      </select>
+      <div class="scheduler-range" aria-label="Scheduling date range">
+        <input type="date" id="scheduler-start" value="{{ start }}" aria-label="Range start">
+        <span>→</span>
+        <input type="date" id="scheduler-end" value="{{ end }}" aria-label="Range end">
+        <button type="button" class="sched-btn sched-btn-ghost" id="scheduler-apply-range">Apply</button>
+      </div>
+      <div class="scheduler-nav">
+        <button type="button" class="sched-icon-btn" id="scheduler-prev" aria-label="Previous week">‹</button>
+        <button type="button" class="sched-btn sched-btn-ghost" id="scheduler-today">Today</button>
+        <button type="button" class="sched-icon-btn" id="scheduler-next" aria-label="Next week">›</button>
+      </div>
+      <span class="scheduler-loading" id="scheduler-loading" hidden>Updating…</span>
+      <button type="button" class="sched-btn" id="scheduler-generate">Generate next 7 days</button>
+      <button type="button" class="sched-btn sched-btn-primary" id="scheduler-add">+ Add content</button>
+    </div>
+  </header>
+
+  <div class="scheduler-summary-row">
+    <span id="scheduler-summary">Loading schedule…</span>
+    <span class="scheduler-summary-sep"></span>
+    <span>Drag cards onto a day to schedule. Drag back into Unscheduled to remove a date.</span>
+  </div>
+
+  <div class="scheduler-mobile-tabs" role="tablist" aria-label="Scheduler views">
+    <button type="button" class="active" data-mobile-view="board" role="tab" aria-selected="true">Schedule</button>
+    <button type="button" data-mobile-view="backlog" role="tab" aria-selected="false">Unscheduled</button>
+  </div>
+
+  <div class="scheduler-workspace" id="scheduler-workspace">
+    <aside class="scheduler-backlog" id="scheduler-backlog" aria-label="Unscheduled content">
+      <div class="scheduler-backlog-head">
+        <div>
+          <span class="scheduler-eyebrow">Backlog</span>
+          <h2>Unscheduled</h2>
+        </div>
+        <button type="button" class="sched-icon-btn" id="scheduler-add-unscheduled" aria-label="Add unscheduled content">+</button>
+      </div>
+      <div class="scheduler-backlog-meta">
+        <span id="unscheduled-count">0 items</span>
+        <button type="button" class="scheduler-clear" id="scheduler-clear-filters" hidden>Clear filters</button>
+      </div>
+      <div class="scheduler-backlog-scroll" id="unscheduled-list" aria-live="polite"></div>
+      <div class="scheduler-backlog-drop" id="unscheduled-drop">Drop here to return content to the backlog</div>
+    </aside>
+
+    <section class="scheduler-board-area" aria-label="Weekly scheduling board">
+      <div class="scheduler-board-scroll" id="scheduler-board-scroll">
+        <div class="scheduler-board" id="scheduler-board"></div>
+      </div>
+    </section>
   </div>
 </div>
 
-<div id="gen-week-modal" class="modal" style="display:none;">
-  <div class="modal-backdrop" onclick="closeGenWeekModal()"></div>
+<div class="scheduler-card-menu" id="scheduler-card-menu" hidden></div>
+
+<div class="modal" id="scheduler-add-modal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="scheduler-add-title">
+  <div class="modal-backdrop" onclick="SchedulerApp.closeAddModal()"></div>
   <div class="modal-panel">
     <div class="modal-header">
-      <h3>Generate next 7 days</h3>
-      <button class="btn btn-sm" style="background:#4b5563;" onclick="closeGenWeekModal()">×</button>
+      <div>
+        <h3 id="scheduler-add-title" style="margin:0;font-size:1.05rem;">Add content</h3>
+        <span class="editor-kicker">Leave the date empty to send it to Unscheduled.</span>
+      </div>
+      <button type="button" class="btn btn-sm" onclick="SchedulerApp.closeAddModal()" aria-label="Close dialog">×</button>
     </div>
     <div class="modal-body">
-      <p class="section-lead">This creates one task per active platform for each day in the range. Existing tasks are left untouched.</p>
       <div class="field">
-        <label for="gen-start">Start date</label>
-        <input type="date" id="gen-start">
+        <label for="scheduler-add-title-input">Title</label>
+        <input type="text" id="scheduler-add-title-input" placeholder="Working title" autocomplete="off">
       </div>
-      <p class="field-hint" id="gen-range-preview"></p>
+      <div class="field-grid">
+        <div class="field">
+          <label for="scheduler-add-platform">Platform</label>
+          <select id="scheduler-add-platform">
+            {% for p in platforms %}
+            <option value="{{ p.id }}">{{ p.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="scheduler-add-date">Date <span class="field-optional">optional</span></label>
+          <input type="date" id="scheduler-add-date">
+        </div>
+      </div>
+      <div class="field">
+        <label for="scheduler-add-content">Content</label>
+        <textarea id="scheduler-add-content" rows="4" placeholder="Draft or brief. Leave empty to use the platform template."></textarea>
+      </div>
+      <p class="scheduler-form-error" id="scheduler-add-error"></p>
     </div>
     <div class="modal-actions">
-      <button class="btn" style="background:#4b5563;" onclick="closeGenWeekModal()">Cancel</button>
-      <button class="btn" id="gen-confirm" style="background:#059669;" onclick="confirmGenWeek()">Generate</button>
+      <button type="button" class="btn" style="background:#4b5563;" onclick="SchedulerApp.closeAddModal()">Cancel</button>
+      <button type="button" class="btn editor-primary" id="scheduler-add-submit">Add content</button>
     </div>
   </div>
 </div>
+
+<div class="modal" id="scheduler-generate-modal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="scheduler-generate-title">
+  <div class="modal-backdrop" onclick="SchedulerApp.closeGenerateModal()"></div>
+  <div class="modal-panel">
+    <div class="modal-header">
+      <h3 id="scheduler-generate-title" style="margin:0;font-size:1.05rem;">Generate next 7 days</h3>
+      <button type="button" class="btn btn-sm" onclick="SchedulerApp.closeGenerateModal()" aria-label="Close dialog">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="section-lead">Creates one task per active platform for each day. Existing tasks are left untouched.</p>
+      <div class="field">
+        <label for="scheduler-generate-start">Start date</label>
+        <input type="date" id="scheduler-generate-start">
+      </div>
+      <p class="field-hint" id="scheduler-generate-preview"></p>
+      <p class="scheduler-form-error" id="scheduler-generate-error"></p>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn" style="background:#4b5563;" onclick="SchedulerApp.closeGenerateModal()">Cancel</button>
+      <button type="button" class="btn editor-primary" id="scheduler-generate-confirm">Generate</button>
+    </div>
+  </div>
+</div>
+
+{% include "_task_drawer.html" %}
+<script id="scheduler-data" type="application/json">{{ payload|tojson }}</script>
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='task_drawer.js') }}"></script>
 <script>
-document.querySelectorAll('.badge').forEach(b => {
-  b.addEventListener('click', () => {
-    const id = b.dataset.id;
-    fetch('/api/toggle/' + id, { method: 'POST' })
-      .then(r => r.json())
-      .then(d => {
-        b.textContent = d.status;
-        b.className = 'badge badge-' + d.status;
-      });
-  });
-});
-function saveTask(id, field, value) {
-  fetch('/api/task/' + id, {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ [field]: value })
-  });
-}
-document.querySelectorAll('.content-input').forEach(ta => {
-  ta.addEventListener('change', () => saveTask(ta.dataset.id, 'content', ta.value));
-  ta.addEventListener('blur', () => saveTask(ta.dataset.id, 'content', ta.value));
-});
-document.querySelectorAll('.link-input').forEach(inp => {
-  inp.addEventListener('change', () => saveTask(inp.dataset.id, 'link', inp.value));
-});
-function updateGenPreview() {
-  const startVal = document.getElementById('gen-start').value;
-  const preview = document.getElementById('gen-range-preview');
-  if (!startVal) { preview.textContent = ''; return; }
-  const start = new Date(startVal + 'T00:00:00');
-  const end = new Date(start.getTime() + 6 * 86400000);
-  preview.textContent = 'Range: ' + startVal + ' to ' + end.toISOString().split('T')[0] + ' (7 days).';
-}
-function openGenWeekModal() {
-  const input = document.getElementById('gen-start');
-  if (!input.value) input.value = document.getElementById('start-date').value || new Date().toISOString().split('T')[0];
-  updateGenPreview();
-  document.getElementById('gen-week-modal').style.display = 'block';
-}
-function closeGenWeekModal() {
-  document.getElementById('gen-week-modal').style.display = 'none';
-}
-function confirmGenWeek() {
-  const start = document.getElementById('gen-start').value;
-  if (!start) { alert('Pick a start date'); return; }
-  const btn = document.getElementById('gen-confirm');
-  btn.disabled = true;
-  btn.textContent = 'Generating...';
-  fetch('/api/generate-week', {
-    method: 'POST',
-    headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ start })
-  })
-    .then(r => r.json())
-    .then(d => {
-      if (d.error) { alert('Generation failed: ' + d.error); return; }
-      alert('Generated ' + (d.tasks || 0) + ' tasks');
-      location.reload();
-    })
-    .catch(() => alert('Generation failed — server unreachable'))
-    .finally(() => {
-      btn.disabled = false;
-      btn.textContent = 'Generate';
-      closeGenWeekModal();
+window.SchedulerApp = (function () {
+  const initial = JSON.parse(document.getElementById('scheduler-data').textContent);
+  const state = {
+    data: initial,
+    filters: { query: '', platform: '', status: '', sort: 'time' },
+    collapsed: new Set(),
+    draggingId: null,
+    menuTaskId: null,
+    mobileView: 'board'
+  };
+
+  const ICONS = {
+    'x (twitter)': { label: 'X', color: '#e7e9ea', svg: '<path d="M4 4l16 16M20 4L4 20"/>' },
+    'linkedin': { label: 'in', color: '#60a5fa', svg: '<text x="12" y="17" text-anchor="middle" font-size="13" font-weight="800" fill="currentColor" stroke="none">in</text>' },
+    'instagram': { label: 'IG', color: '#f472b6', svg: '<rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="12" cy="12" r="3.2"/><circle cx="17.2" cy="6.8" r="1" fill="currentColor" stroke="none"/>' },
+    'facebook': { label: 'f', color: '#60a5fa', svg: '<text x="12" y="18" text-anchor="middle" font-size="15" font-weight="800" fill="currentColor" stroke="none">f</text>' },
+    'youtube shorts': { label: 'YT', color: '#fb7185', svg: '<rect x="3" y="6" width="18" height="12" rx="3"/><path d="m10 9 5 3-5 3Z" fill="currentColor" stroke="none"/>' },
+    'youtube (long-form)': { label: 'YT', color: '#fb7185', svg: '<rect x="3" y="6" width="18" height="12" rx="3"/><path d="m10 9 5 3-5 3Z" fill="currentColor" stroke="none"/>' },
+    'tiktok': { label: 'TT', color: '#67e8f9', svg: '<path d="M14 4v9.5a4.5 4.5 0 1 1-3.5-4.4"/><path d="M14 4c.6 2.2 2 3.5 4.2 3.7"/>' },
+    'threads': { label: '@', color: '#e4e4e7', svg: '<text x="12" y="17" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor" stroke="none">@</text>' },
+    'pinterest': { label: 'P', color: '#fb7185', svg: '<text x="12" y="18" text-anchor="middle" font-size="15" font-weight="800" fill="currentColor" stroke="none">P</text>' },
+    'reddit': { label: 'r', color: '#fb923c', svg: '<text x="12" y="18" text-anchor="middle" font-size="15" font-weight="800" fill="currentColor" stroke="none">r</text>' },
+    'github': { label: '<>', color: '#e4e4e7', svg: '<path d="m9 8-4 4 4 4M15 8l4 4-4 4"/>' },
+    'dev.to': { label: 'DEV', color: '#e4e4e7', svg: '<text x="12" y="15.5" text-anchor="middle" font-size="6.5" font-weight="800" fill="currentColor" stroke="none">DEV</text>' },
+    'medium': { label: 'M', color: '#e4e4e7', svg: '<text x="12" y="18" text-anchor="middle" font-size="15" font-weight="800" fill="currentColor" stroke="none">M</text>' },
+    'substack': { label: 'S', color: '#fb923c', svg: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h8"/>' },
+    'newsletter': { label: '@', color: '#a78bfa', svg: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/>' },
+    'hacker news': { label: 'Y', color: '#fb923c', svg: '<text x="12" y="18" text-anchor="middle" font-size="15" font-weight="800" fill="currentColor" stroke="none">Y</text>' },
+    'product hunt': { label: 'PH', color: '#fb7185', svg: '<text x="12" y="15.5" text-anchor="middle" font-size="7" font-weight="800" fill="currentColor" stroke="none">PH</text>' }
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function esc(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
     });
-}
-document.getElementById('gen-start').addEventListener('input', updateGenPreview);
-document.getElementById('gen-week').addEventListener('click', openGenWeekModal);
-document.getElementById('load-range').addEventListener('click', () => {
-  const s = document.getElementById('start-date').value;
-  const e = document.getElementById('end-date').value;
-  if (!s || !e) return alert('Pick both dates');
-  location.href = '/org/{{ org_id }}/scheduler?start=' + s + '&end=' + e;
+  }
+  function safeUrl(value) {
+    try {
+      const url = new URL(String(value || ''));
+      return (url.protocol === 'http:' || url.protocol === 'https:') ? url.href : '';
+    } catch (err) {
+      return '';
+    }
+  }
+  function tierRank(tier) {
+    const match = String(tier || '').match(/(\d+)/);
+    return match ? parseInt(match[1], 10) : 9;
+  }
+  function tierClass(tier) {
+    return 'tier-' + Math.min(tierRank(tier), 3);
+  }
+  function platformMeta(name) {
+    const key = String(name || '').toLowerCase();
+    if (ICONS[key]) return ICONS[key];
+    const initials = String(name || '?').split(/\s+/).map(function (part) { return part.charAt(0); }).join('').slice(0, 2).toUpperCase();
+    return { label: initials || '?', color: '#a1a1aa', svg: '<text x="12" y="16" text-anchor="middle" font-size="8" font-weight="800" fill="currentColor" stroke="none">' + esc(initials || '?') + '</text>' };
+  }
+  function platformIcon(name) {
+    const meta = platformMeta(name);
+    return '<span class="scheduler-platform-icon" style="--pi-color:' + meta.color + '" title="' + esc(name) + '">' + meta.svg + '</span>';
+  }
+  function plainText(value) {
+    return String(value || '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/[#*_>`~\[\]()]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  function taskTitle(task) {
+    if (task.title && task.title.trim()) return task.title.trim();
+    const first = String(task.content || '').split('\n')[0].trim();
+    if (first && task.is_custom) return first.slice(0, 64);
+    return task.platform + ' · ' + (task.format || 'content');
+  }
+  function taskDescription(task) {
+    const text = plainText(task.content || task.default_content || '');
+    return text ? text.slice(0, 150) : 'No content written yet.';
+  }
+  function statusInfo(task) {
+    if (task.status === 'done') return { key: 'published', label: 'Published' };
+    if (task.status === 'skip') return { key: 'skipped', label: 'Skipped' };
+    if (!task.task_date) return { key: 'draft', label: 'Draft' };
+    return { key: 'scheduled', label: 'Scheduled' };
+  }
+  function isImageLink(value) {
+    return /\.(png|jpe?g|gif|webp|svg)(\?.*)?$/i.test(String(value || ''));
+  }
+  function thumbHtml(task) {
+    const link = safeUrl(task.link);
+    if (link && isImageLink(link)) {
+      return '<img src="' + esc(link) + '" alt="" loading="lazy">';
+    }
+    return platformIcon(task.platform);
+  }
+  function cardHtml(task, context) {
+    const status = statusInfo(task);
+    const title = taskTitle(task);
+    const description = taskDescription(task);
+    const time = task.task_date ? (task.best_time || 'No time') : 'Unscheduled';
+    const dateLabel = task.task_date ? task.task_date : '';
+    return '<article class="scheduler-card status-' + status.key + '" draggable="true" tabindex="0" ' +
+      'data-task-id="' + task.id + '" data-task-date="' + esc(dateLabel) + '" data-platform-id="' + task.platform_id + '" ' +
+      'data-card-context="' + context + '" aria-label="Open ' + esc(title) + '">' +
+      '<div class="scheduler-card-top">' +
+        '<span class="scheduler-card-thumb">' + thumbHtml(task) + '</span>' +
+        '<span class="scheduler-card-title"><strong>' + esc(title) + '</strong><span>' + esc(task.format || 'Content') + '</span></span>' +
+        '<button type="button" class="scheduler-card-menu-btn" data-menu-task="' + task.id + '" aria-label="More actions for ' + esc(title) + '" aria-haspopup="true">⋯</button>' +
+      '</div>' +
+      '<p class="scheduler-card-desc">' + esc(description) + '</p>' +
+      '<div class="scheduler-card-platform">' + platformIcon(task.platform) + '<span>' + esc(task.platform) + '</span><span class="scheduler-card-dot">·</span><span>' + esc(task.format || '') + '</span></div>' +
+      '<div class="scheduler-card-foot">' +
+        '<span class="scheduler-status-pill status-' + status.key + '">' + status.label + '</span>' +
+        '<span class="scheduler-card-time">' + esc(time) + '</span>' +
+        '<span class="scheduler-tier ' + tierClass(task.tier) + '">' + esc(task.tier || '') + '</span>' +
+      '</div>' +
+    '</article>';
+  }
+  function allTasks() {
+    const tasks = state.data.unscheduled.slice();
+    state.data.weeks.forEach(function (week) {
+      week.days.forEach(function (day) { tasks.push.apply(tasks, day.tasks); });
+    });
+    return tasks;
+  }
+  function findTask(id) {
+    const target = String(id);
+    return allTasks().find(function (task) { return String(task.id) === target; }) || null;
+  }
+  function hasFilters() {
+    return !!(state.filters.query || state.filters.platform || state.filters.status);
+  }
+  function matchesFilters(task) {
+    const filters = state.filters;
+    if (filters.platform && String(task.platform_id) !== String(filters.platform)) return false;
+    if (filters.status && task.status !== filters.status) return false;
+    if (filters.query) {
+      const haystack = [
+        task.title, task.content, task.notes, task.platform, task.format,
+        task.default_content, statusInfo(task).label
+      ].join(' ').toLowerCase();
+      if (!haystack.includes(filters.query.toLowerCase())) return false;
+    }
+    return true;
+  }
+  function sortTasks(tasks) {
+    const sorted = tasks.slice();
+    if (state.filters.sort === 'priority') {
+      sorted.sort(function (a, b) { return tierRank(a.tier) - tierRank(b.tier) || String(a.best_time || '').localeCompare(String(b.best_time || '')); });
+    } else if (state.filters.sort === 'platform') {
+      sorted.sort(function (a, b) { return String(a.platform).localeCompare(String(b.platform)) || String(a.best_time || '').localeCompare(String(b.best_time || '')); });
+    } else if (state.filters.sort === 'title') {
+      sorted.sort(function (a, b) { return taskTitle(a).localeCompare(taskTitle(b)); });
+    } else if (state.filters.sort === 'newest') {
+      sorted.sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
+    } else {
+      sorted.sort(function (a, b) {
+        return String(a.best_time || '99:99').localeCompare(String(b.best_time || '99:99')) || tierRank(a.tier) - tierRank(b.tier);
+      });
+    }
+    return sorted;
+  }
+  function visibleTasks(tasks) {
+    return sortTasks(tasks.filter(matchesFilters));
+  }
+  function primeCollapsed() {
+    state.data.weeks.forEach(function (week) {
+      week.days.forEach(function (day) {
+        if (!day.is_today && day.tasks.length > 8) state.collapsed.add(day.iso);
+      });
+    });
+  }
+  function formatRange(startIso, endIso) {
+    const start = new Date(startIso + 'T12:00:00');
+    const end = new Date(endIso + 'T12:00:00');
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) return startIso + ' – ' + endIso;
+    const startText = start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const endText = end.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    return startText + ' – ' + endText;
+  }
+  function isCurrentWeek(week) {
+    return state.data.today >= week.start && state.data.today <= week.end;
+  }
+  function renderBacklog(tasks) {
+    const host = $('unscheduled-list');
+    if (!host) return;
+    if (!tasks.length) {
+      const message = hasFilters() ? 'No unscheduled content matches these filters.' : 'No unscheduled content yet. Add a draft to start the backlog.';
+      host.innerHTML = '<div class="scheduler-empty"><span class="scheduler-empty-mark">+</span><strong>' +
+        (hasFilters() ? 'Nothing matches' : 'Backlog is clear') + '</strong><p>' + message + '</p>' +
+        '<button type="button" class="sched-btn sched-btn-primary" data-empty-add="1">Add content</button></div>';
+    } else {
+      host.innerHTML = tasks.map(function (task) { return cardHtml(task, 'unscheduled'); }).join('');
+    }
+    const total = state.data.unscheduled.length;
+    $('unscheduled-count').textContent = tasks.length === total
+      ? total + (total === 1 ? ' item' : ' items')
+      : tasks.length + ' of ' + total + ' items';
+    $('scheduler-clear-filters').hidden = !hasFilters();
+  }
+  function renderDay(day) {
+    const tasks = visibleTasks(day.tasks);
+    const collapsed = state.collapsed.has(day.iso) && !(hasFilters() && tasks.length);
+    const classes = ['scheduler-day'];
+    if (day.is_today) classes.push('is-today');
+    if (day.is_past) classes.push('is-past');
+    if (collapsed) classes.push('is-collapsed');
+    const cards = tasks.map(function (task) { return cardHtml(task, 'scheduled'); }).join('');
+    const empty = tasks.length ? '' : '<div class="scheduler-day-empty">Drop content here</div>';
+    return '<section class="' + classes.join(' ') + '" data-task-date="' + day.iso + '" data-past="' + (day.is_past ? 'true' : 'false') + '">' +
+      '<div class="scheduler-day-head">' +
+        '<button type="button" class="scheduler-day-toggle" data-day-toggle="' + day.iso + '" aria-expanded="' + (collapsed ? 'false' : 'true') + '">' +
+          '<span class="scheduler-day-date"><strong>' + day.number + '</strong><span>' + day.month + '</span></span>' +
+          '<span class="scheduler-day-name">' + esc(day.weekday) + '</span>' +
+          '<span class="scheduler-day-caret" aria-hidden="true">⌄</span>' +
+        '</button>' +
+        '<span class="scheduler-day-count">' + tasks.length + (tasks.length === 1 ? ' post' : ' posts') + '</span>' +
+        '<button type="button" class="scheduler-day-add" data-day-add="' + day.iso + '" aria-label="Add content on ' + day.iso + '">+</button>' +
+      '</div>' +
+      '<div class="scheduler-day-body">' + cards + empty + '</div>' +
+    '</section>';
+  }
+  function renderBoard() {
+    const board = $('scheduler-board');
+    if (!board) return;
+    if (!state.data.weeks.length) {
+      board.innerHTML = '<div class="scheduler-empty scheduler-empty-board"><strong>No scheduling range</strong><p>Choose a start and end date to build the board.</p></div>';
+      return;
+    }
+    board.innerHTML = state.data.weeks.map(function (week) {
+      const classes = ['scheduler-week'];
+      if (isCurrentWeek(week)) classes.push('is-current');
+      const dayHtml = week.days.map(renderDay).join('');
+      const visibleCount = week.days.reduce(function (count, day) { return count + visibleTasks(day.tasks).length; }, 0);
+      return '<section class="' + classes.join(' ') + '" data-week-start="' + week.start + '">' +
+        '<header class="scheduler-week-head">' +
+          '<div><span class="scheduler-week-label">' + esc(week.label) + '</span><span class="scheduler-week-meta">' + visibleCount + ' scheduled</span></div>' +
+          '<button type="button" class="scheduler-week-add" data-week-add="' + week.start + '" aria-label="Add content for week of ' + week.start + '">+</button>' +
+        '</header>' +
+        '<div class="scheduler-week-days">' + dayHtml + '</div>' +
+      '</section>';
+    }).join('');
+  }
+  function updateSummary() {
+    const totalScheduled = state.data.weeks.reduce(function (sum, week) { return sum + week.days.reduce(function (count, day) { return count + day.tasks.length; }, 0); }, 0);
+    const visibleScheduled = state.data.weeks.reduce(function (sum, week) {
+      return sum + week.days.reduce(function (count, day) { return count + visibleTasks(day.tasks).length; }, 0);
+    }, 0);
+    const summary = hasFilters() ? visibleScheduled + ' of ' + totalScheduled + ' posts visible' : totalScheduled + ' posts scheduled across ' + state.data.weeks.length + ' weeks';
+    $('scheduler-summary').textContent = summary;
+    $('scheduler-period').textContent = formatRange(state.data.start, state.data.end);
+  }
+  function captureScroll() {
+    return {
+      boardLeft: $('scheduler-board-scroll').scrollLeft,
+      boardTop: $('scheduler-board-scroll').scrollTop,
+      backlogTop: $('unscheduled-list').scrollTop
+    };
+  }
+  function restoreScroll(scroll) {
+    requestAnimationFrame(function () {
+      $('scheduler-board-scroll').scrollLeft = scroll.boardLeft;
+      $('scheduler-board-scroll').scrollTop = scroll.boardTop;
+      $('unscheduled-list').scrollTop = scroll.backlogTop;
+    });
+  }
+  function render(options) {
+    const opts = options || {};
+    const scroll = opts.preserveScroll === false ? null : captureScroll();
+    const backlogTasks = visibleTasks(state.data.unscheduled);
+    renderBacklog(backlogTasks);
+    renderBoard();
+    updateSummary();
+    if (scroll) restoreScroll(scroll);
+  }
+  function scrollToCurrentWeek() {
+    const boardScroll = $('scheduler-board-scroll');
+    const current = document.querySelector('.scheduler-week.is-current');
+    if (!boardScroll || !current) return;
+    requestAnimationFrame(function () {
+      boardScroll.scrollLeft = Math.max(0, current.offsetLeft - boardScroll.offsetLeft - 8);
+    });
+  }
+  function setLoading(loading) {
+    const el = $('scheduler-loading');
+    if (el) el.hidden = !loading;
+  }
+  function syncRangeInputs() {
+    $('scheduler-start').value = state.data.start;
+    $('scheduler-end').value = state.data.end;
+  }
+  function closeMenu() {
+    const menu = $('scheduler-card-menu');
+    if (menu) menu.hidden = true;
+    state.menuTaskId = null;
+    document.querySelectorAll('.scheduler-card-menu-btn[aria-expanded="true"]').forEach(function (btn) {
+      btn.setAttribute('aria-expanded', 'false');
+    });
+  }
+  function openMenu(button, taskId) {
+    const task = findTask(taskId);
+    if (!task) return;
+    closeMenu();
+    state.menuTaskId = String(taskId);
+    const menu = $('scheduler-card-menu');
+    const scheduled = !!task.task_date;
+    menu.innerHTML =
+      '<button type="button" data-menu-action="edit">Edit content</button>' +
+      '<button type="button" data-menu-action="' + (scheduled ? 'reschedule' : 'schedule') + '">' + (scheduled ? 'Reschedule' : 'Schedule') + '</button>' +
+      '<button type="button" data-menu-action="toggle">' + (task.status === 'done' ? 'Mark pending' : 'Mark complete') + '</button>' +
+      (scheduled ? '<button type="button" data-menu-action="unschedule">Return to unscheduled</button>' : '') +
+      '<button type="button" class="is-danger" data-menu-action="delete">Delete</button>';
+    menu.hidden = false;
+    const rect = button.getBoundingClientRect();
+    const width = menu.offsetWidth || 210;
+    const height = menu.offsetHeight || 190;
+    let left = Math.min(window.innerWidth - width - 12, rect.right - width);
+    let top = rect.bottom + 6;
+    if (top + height > window.innerHeight - 12) top = Math.max(12, rect.top - height - 6);
+    menu.style.left = Math.max(12, left) + 'px';
+    menu.style.top = top + 'px';
+    button.setAttribute('aria-expanded', 'true');
+  }
+  function showError(message) {
+    if (typeof window.showToast === 'function') window.showToast(message, 'error');
+    else if (typeof window.showSaveError === 'function') window.showSaveError(message);
+  }
+  function moveTaskToDate(taskId, targetDate) {
+    const task = findTask(taskId);
+    if (!task || task.task_date === targetDate) return;
+    const targetWeek = state.data.weeks.find(function (week) { return week.days.some(function (day) { return day.iso === targetDate; }); });
+    if (!targetWeek) return;
+    const targetDay = targetWeek.days.find(function (day) { return day.iso === targetDate; });
+    if (!targetDay || targetDay.is_past) {
+      showError('Past dates cannot receive content.');
+      return;
+    }
+    const conflict = targetDay.tasks.find(function (other) {
+      return String(other.id) !== String(task.id) && String(other.platform_id) === String(task.platform_id);
+    });
+    if (conflict) {
+      showError('A ' + task.platform + ' task is already scheduled on ' + targetDate + '.');
+      return;
+    }
+    const previousDate = task.task_date;
+    const sourceTasks = previousDate ? (function () {
+      const day = state.data.weeks.flatMap(function (week) { return week.days; }).find(function (d) { return d.iso === previousDate; });
+      return day ? day.tasks : null;
+    })() : state.data.unscheduled;
+    if (sourceTasks) {
+      const index = sourceTasks.findIndex(function (item) { return String(item.id) === String(task.id); });
+      if (index >= 0) sourceTasks.splice(index, 1);
+    }
+    task.task_date = targetDate;
+    targetDay.tasks.push(task);
+    render();
+    fetch('/api/task/' + task.id, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task_date: targetDate })
+    })
+      .then(function (response) { return response.json().then(function (data) { return { ok: response.ok, data: data }; }); })
+      .then(function (result) {
+        if (!result.ok || !result.data.ok) {
+          if (sourceTasks) targetDay.tasks = targetDay.tasks.filter(function (item) { return String(item.id) !== String(task.id); });
+          task.task_date = previousDate;
+          if (sourceTasks) sourceTasks.push(task);
+          render();
+          showError(result.data.error || 'Could not reschedule this task.');
+          return;
+        }
+        if (typeof window.showToast === 'function') window.showToast('Moved to ' + targetDate, 'success');
+      })
+      .catch(function () {
+        if (sourceTasks) targetDay.tasks = targetDay.tasks.filter(function (item) { return String(item.id) !== String(task.id); });
+        task.task_date = previousDate;
+        if (sourceTasks) sourceTasks.push(task);
+        render();
+        showError('Could not reschedule this task — server unreachable.');
+      });
+  }
+  function unscheduleTask(taskId) {
+    const task = findTask(taskId);
+    if (!task || !task.task_date) return;
+    const previousDate = task.task_date;
+    const sourceDay = state.data.weeks.flatMap(function (week) { return week.days; }).find(function (day) { return day.iso === previousDate; });
+    if (sourceDay) sourceDay.tasks = sourceDay.tasks.filter(function (item) { return String(item.id) !== String(task.id); });
+    task.task_date = null;
+    state.data.unscheduled.unshift(task);
+    render();
+    fetch('/api/task/' + task.id, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task_date: null })
+    })
+      .then(function (response) { return response.json().then(function (data) { return { ok: response.ok, data: data }; }); })
+      .then(function (result) {
+        if (!result.ok || !result.data.ok) {
+          state.data.unscheduled = state.data.unscheduled.filter(function (item) { return String(item.id) !== String(task.id); });
+          task.task_date = previousDate;
+          if (sourceDay) sourceDay.tasks.push(task);
+          render();
+          showError(result.data.error || 'Could not return this task to the backlog.');
+          return;
+        }
+        if (typeof window.showToast === 'function') window.showToast('Returned to Unscheduled', 'success');
+      })
+      .catch(function () {
+        state.data.unscheduled = state.data.unscheduled.filter(function (item) { return String(item.id) !== String(task.id); });
+        task.task_date = previousDate;
+        if (sourceDay) sourceDay.tasks.push(task);
+        render();
+        showError('Could not return this task to the backlog — server unreachable.');
+      });
+  }
+  function toggleTask(taskId) {
+    const task = findTask(taskId);
+    if (!task) return;
+    const previous = task.status;
+    task.status = previous === 'done' ? 'pending' : 'done';
+    render();
+    fetch('/api/toggle/' + task.id, { method: 'POST' })
+      .then(function (response) { return response.json().then(function (data) { return { ok: response.ok, data: data }; }); })
+      .then(function (result) {
+        if (!result.ok || !result.data.status) {
+          task.status = previous;
+          render();
+          showError(result.data.error || 'Could not update this task.');
+          return;
+        }
+        task.status = result.data.status;
+        render();
+        if (typeof window.showToast === 'function') window.showToast(task.status === 'done' ? 'Marked complete' : 'Moved back to pending', 'success');
+      })
+      .catch(function () {
+        task.status = previous;
+        render();
+        showError('Could not update this task — server unreachable.');
+      });
+  }
+  function refreshData() {
+    setLoading(true);
+    const params = new URLSearchParams({ start: state.data.start, end: state.data.end });
+    return fetch('/api/scheduler?' + params.toString())
+      .then(function (response) { return response.json(); })
+      .then(function (payload) {
+        if (payload.error) throw new Error(payload.error);
+        state.data = payload;
+        syncRangeInputs();
+        render();
+        return payload;
+      })
+      .catch(function () { showError('Could not refresh the schedule.'); })
+      .finally(function () { setLoading(false); });
+  }
+  function loadRange(start, end) {
+    setLoading(true);
+    const params = new URLSearchParams();
+    if (start) params.set('start', start);
+    if (end) params.set('end', end);
+    const query = params.toString();
+    return fetch('/api/scheduler' + (query ? '?' + query : ''))
+      .then(function (response) { return response.json(); })
+      .then(function (payload) {
+        if (payload.error) throw new Error(payload.error);
+        state.data = payload;
+        primeCollapsed();
+        syncRangeInputs();
+        history.replaceState(null, '', window.location.pathname + (query ? '?' + query : ''));
+        render({ preserveScroll: false });
+        scrollToCurrentWeek();
+      })
+      .catch(function () { showError('Could not load that scheduling range.'); })
+      .finally(function () { setLoading(false); });
+  }
+  function openAddModal(date, platformId) {
+    $('scheduler-add-date').value = date || '';
+    $('scheduler-add-title-input').value = '';
+    $('scheduler-add-content').value = '';
+    $('scheduler-add-error').textContent = '';
+    const select = $('scheduler-add-platform');
+    select.value = platformId ? String(platformId) : (select.options[0] ? select.options[0].value : '');
+    $('scheduler-add-modal').style.display = 'block';
+    setTimeout(function () { $('scheduler-add-title-input').focus(); }, 30);
+  }
+  function closeAddModal() { $('scheduler-add-modal').style.display = 'none'; }
+  function submitAdd() {
+    const platformId = $('scheduler-add-platform').value;
+    const title = $('scheduler-add-title-input').value.trim();
+    const content = $('scheduler-add-content').value;
+    const date = $('scheduler-add-date').value;
+    const error = $('scheduler-add-error');
+    if (!platformId) { error.textContent = 'Choose a platform.'; return; }
+    const button = $('scheduler-add-submit');
+    button.disabled = true;
+    button.textContent = 'Adding…';
+    fetch('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ platform_id: parseInt(platformId, 10), task_date: date || null, title: title, content: content })
+    })
+      .then(function (response) { return response.json().then(function (data) { return { ok: response.ok, data: data }; }); })
+      .then(function (result) {
+        if (!result.ok || !result.data.ok) {
+          error.textContent = result.data.error || 'Could not add content.';
+          return;
+        }
+        closeAddModal();
+        if (typeof window.showToast === 'function') window.showToast(date ? 'Content scheduled' : 'Added to Unscheduled', 'success');
+        refreshData();
+      })
+      .catch(function () { error.textContent = 'Could not add content — server unreachable.'; })
+      .finally(function () {
+        button.disabled = false;
+        button.textContent = 'Add content';
+      });
+  }
+  function openGenerateModal() {
+    $('scheduler-generate-start').value = state.data.today;
+    $('scheduler-generate-error').textContent = '';
+    updateGeneratePreview();
+    $('scheduler-generate-modal').style.display = 'block';
+  }
+  function closeGenerateModal() { $('scheduler-generate-modal').style.display = 'none'; }
+  function updateGeneratePreview() {
+    const value = $('scheduler-generate-start').value;
+    if (!value) { $('scheduler-generate-preview').textContent = ''; return; }
+    const start = new Date(value + 'T12:00:00');
+    const end = new Date(start.getTime() + 6 * 86400000);
+    $('scheduler-generate-preview').textContent = 'Creates tasks from ' + value + ' through ' + end.toISOString().split('T')[0] + '.';
+  }
+  function confirmGenerate() {
+    const start = $('scheduler-generate-start').value;
+    const error = $('scheduler-generate-error');
+    if (!start) { error.textContent = 'Choose a start date.'; return; }
+    const button = $('scheduler-generate-confirm');
+    button.disabled = true;
+    button.textContent = 'Generating…';
+    fetch('/api/generate-week', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ start: start })
+    })
+      .then(function (response) { return response.json().then(function (data) { return { ok: response.ok, data: data }; }); })
+      .then(function (result) {
+        if (!result.ok || result.data.error) {
+          error.textContent = result.data.error || 'Generation failed.';
+          return;
+        }
+        closeGenerateModal();
+        if (typeof window.showToast === 'function') window.showToast('Generated ' + (result.data.tasks || 0) + ' tasks', 'success');
+        refreshData();
+      })
+      .catch(function () { error.textContent = 'Generation failed — server unreachable.'; })
+      .finally(function () {
+        button.disabled = false;
+        button.textContent = 'Generate';
+      });
+  }
+  function handleBoardClick(event) {
+    const dayToggle = event.target.closest('[data-day-toggle]');
+    if (dayToggle) {
+      const iso = dayToggle.getAttribute('data-day-toggle');
+      if (state.collapsed.has(iso)) state.collapsed.delete(iso);
+      else state.collapsed.add(iso);
+      const day = dayToggle.closest('.scheduler-day');
+      if (day) day.classList.toggle('is-collapsed');
+      dayToggle.setAttribute('aria-expanded', state.collapsed.has(iso) ? 'false' : 'true');
+      return;
+    }
+    const dayAdd = event.target.closest('[data-day-add]');
+    if (dayAdd) {
+      openAddModal(dayAdd.getAttribute('data-day-add'));
+      return;
+    }
+    const weekAdd = event.target.closest('[data-week-add]');
+    if (weekAdd) {
+      const weekStart = weekAdd.getAttribute('data-week-add');
+      const today = state.data.today;
+      const inWeek = today >= weekStart && today <= addDays(weekStart, 6);
+      openAddModal(inWeek ? today : weekStart);
+      return;
+    }
+    const menuButton = event.target.closest('[data-menu-task]');
+    if (menuButton) {
+      event.stopPropagation();
+      openMenu(menuButton, menuButton.getAttribute('data-menu-task'));
+      return;
+    }
+    const card = event.target.closest('.scheduler-card');
+    if (card && !event.target.closest('.scheduler-card-menu-btn')) {
+      if (typeof window.openTaskDrawer === 'function') window.openTaskDrawer(card.getAttribute('data-task-id'));
+    }
+  }
+  function addDays(iso, days) {
+    const date = new Date(iso + 'T12:00:00');
+    date.setDate(date.getDate() + days);
+    return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+  }
+  function bind() {
+    $('scheduler-search').addEventListener('input', function (event) {
+      state.filters.query = event.target.value.trim();
+      render();
+    });
+    $('scheduler-platform-filter').addEventListener('change', function (event) {
+      state.filters.platform = event.target.value;
+      render();
+    });
+    $('scheduler-status-filter').addEventListener('change', function (event) {
+      state.filters.status = event.target.value;
+      render();
+    });
+    $('scheduler-sort').addEventListener('change', function (event) {
+      state.filters.sort = event.target.value;
+      render();
+    });
+    $('scheduler-clear-filters').addEventListener('click', function () {
+      state.filters = { query: '', platform: '', status: '', sort: state.filters.sort };
+      $('scheduler-search').value = '';
+      $('scheduler-platform-filter').value = '';
+      $('scheduler-status-filter').value = '';
+      render();
+    });
+    $('scheduler-apply-range').addEventListener('click', function () {
+      const start = $('scheduler-start').value;
+      const end = $('scheduler-end').value;
+      if (!start || !end) { showError('Choose both range dates.'); return; }
+      loadRange(start, end);
+    });
+    $('scheduler-prev').addEventListener('click', function () {
+      loadRange(addDays(state.data.start, -7), addDays(state.data.end, -7));
+    });
+    $('scheduler-next').addEventListener('click', function () {
+      loadRange(addDays(state.data.start, 7), addDays(state.data.end, 7));
+    });
+    $('scheduler-today').addEventListener('click', function () { loadRange('', ''); });
+    $('scheduler-generate').addEventListener('click', openGenerateModal);
+    $('scheduler-add').addEventListener('click', function () { openAddModal(''); });
+    $('scheduler-add-unscheduled').addEventListener('click', function () { openAddModal(''); });
+    $('scheduler-add-submit').addEventListener('click', submitAdd);
+    $('scheduler-generate-confirm').addEventListener('click', confirmGenerate);
+    $('scheduler-generate-start').addEventListener('input', updateGeneratePreview);
+    $('scheduler-add-modal').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && event.target.tagName !== 'TEXTAREA') { event.preventDefault(); submitAdd(); }
+    });
+    $('scheduler-app').addEventListener('click', function (event) {
+      const emptyAdd = event.target.closest('[data-empty-add]');
+      if (emptyAdd) { openAddModal(''); return; }
+      if (event.target.closest('#scheduler-board')) handleBoardClick(event);
+    });
+    $('unscheduled-list').addEventListener('click', function (event) {
+      const menuButton = event.target.closest('[data-menu-task]');
+      if (menuButton) { event.stopPropagation(); openMenu(menuButton, menuButton.getAttribute('data-menu-task')); return; }
+      const card = event.target.closest('.scheduler-card');
+      if (card && typeof window.openTaskDrawer === 'function') window.openTaskDrawer(card.getAttribute('data-task-id'));
+    });
+    $('scheduler-card-menu').addEventListener('click', function (event) {
+      const button = event.target.closest('[data-menu-action]');
+      if (!button || !state.menuTaskId) return;
+      const action = button.getAttribute('data-menu-action');
+      const task = findTask(state.menuTaskId);
+      closeMenu();
+      if (!task) return;
+      if (action === 'edit' || action === 'reschedule' || action === 'schedule') {
+        if (typeof window.openTaskDrawer === 'function') window.openTaskDrawer(task.id);
+      } else if (action === 'toggle') {
+        toggleTask(task.id);
+      } else if (action === 'unschedule') {
+        unscheduleTask(task.id);
+      } else if (action === 'delete') {
+        if (typeof window.removeTask === 'function') window.removeTask(task.id);
+      }
+    });
+    document.addEventListener('click', function (event) {
+      if (!event.target.closest('#scheduler-card-menu') && !event.target.closest('[data-menu-task]')) closeMenu();
+    });
+    document.addEventListener('scroll', closeMenu, true);
+    window.addEventListener('resize', closeMenu);
+    const app = $('scheduler-app');
+    app.addEventListener('dragstart', function (event) {
+      const card = event.target.closest('.scheduler-card');
+      if (!card) return;
+      state.draggingId = card.getAttribute('data-task-id');
+      card.classList.add('is-dragging');
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', state.draggingId);
+    });
+    app.addEventListener('dragend', function (event) {
+      const card = event.target.closest('.scheduler-card');
+      if (card) card.classList.remove('is-dragging');
+      state.draggingId = null;
+      document.querySelectorAll('.is-drop-target').forEach(function (el) { el.classList.remove('is-drop-target'); });
+    });
+    const board = $('scheduler-board');
+    board.addEventListener('dragover', function (event) {
+      const day = event.target.closest('.scheduler-day');
+      if (!day || day.getAttribute('data-past') === 'true') return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      document.querySelectorAll('.scheduler-day.is-drop-target').forEach(function (el) { if (el !== day) el.classList.remove('is-drop-target'); });
+      day.classList.add('is-drop-target');
+    });
+    board.addEventListener('dragleave', function (event) {
+      const day = event.target.closest('.scheduler-day');
+      if (day && !day.contains(event.relatedTarget)) day.classList.remove('is-drop-target');
+    });
+    board.addEventListener('drop', function (event) {
+      const day = event.target.closest('.scheduler-day');
+      if (!day) return;
+      event.preventDefault();
+      day.classList.remove('is-drop-target');
+      if (day.getAttribute('data-past') === 'true') { showError('Past dates cannot receive content.'); return; }
+      const taskId = state.draggingId || event.dataTransfer.getData('text/plain');
+      if (taskId) moveTaskToDate(taskId, day.getAttribute('data-task-date'));
+      state.draggingId = null;
+    });
+    const backlog = $('scheduler-backlog');
+    backlog.addEventListener('dragover', function (event) {
+      if (!state.draggingId) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      backlog.classList.add('is-drop-target');
+    });
+    backlog.addEventListener('dragleave', function (event) {
+      if (!backlog.contains(event.relatedTarget)) backlog.classList.remove('is-drop-target');
+    });
+    backlog.addEventListener('drop', function (event) {
+      event.preventDefault();
+      backlog.classList.remove('is-drop-target');
+      const taskId = state.draggingId || event.dataTransfer.getData('text/plain');
+      if (taskId) unscheduleTask(taskId);
+      state.draggingId = null;
+    });
+    app.addEventListener('keydown', function (event) {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const card = event.target.closest('.scheduler-card');
+      if (card && !event.target.closest('button')) {
+        event.preventDefault();
+        if (typeof window.openTaskDrawer === 'function') window.openTaskDrawer(card.getAttribute('data-task-id'));
+      }
+    });
+    document.querySelectorAll('[data-mobile-view]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        state.mobileView = button.getAttribute('data-mobile-view');
+        $('scheduler-workspace').classList.toggle('show-backlog', state.mobileView === 'backlog');
+        document.querySelectorAll('[data-mobile-view]').forEach(function (other) {
+          const active = other === button;
+          other.classList.toggle('active', active);
+          other.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+      });
+    });
+  }
+  function init() {
+    bind();
+    primeCollapsed();
+    render({ preserveScroll: false });
+    scrollToCurrentWeek();
+  }
+  return {
+    init: init,
+    refresh: refreshData,
+    closeAddModal: closeAddModal,
+    closeGenerateModal: closeGenerateModal,
+    onTaskSaved: function () { refreshData(); },
+    onTaskDeleted: function () { refreshData(); }
+  };
+})();
+
+document.addEventListener('DOMContentLoaded', function () {
+  SchedulerApp.init();
 });
 </script>
 {% endblock %}
