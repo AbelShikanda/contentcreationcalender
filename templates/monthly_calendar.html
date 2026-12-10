@@ -1,198 +1,293 @@
 {% extends "base.html" %}
+{% block body_class %}workspace-page calendar-page{% endblock %}
 {% block content %}
-<div class="card">
-  <div class="card-header">
-    <div class="cal-nav">
-      <a href="{{ url_for('monthly_calendar', org_id=org_id, year=prev.year, month=prev.month) }}" class="btn btn-sm">‹</a>
-      <div style="display:flex;flex-direction:column;gap:2px;">
-        <h1 style="margin:0;font-size:1.35rem;">Content Calendar</h1>
-        <span style="font-size:0.85rem;color:#a1a1aa;">{{ month_name }} {{ year }}</span>
+{% set today_iso = today.isoformat() %}
+<div class="ws-shell calendar-shell" id="calendar-app">
+  <header class="ws-hero cal-hero">
+    <div class="ws-hero-copy">
+      <span class="ws-eyebrow"><span class="ws-live-dot tone-green" aria-hidden="true"></span> Content operations</span>
+      <div class="ws-title-row">
+        <h1>Content Calendar</h1>
+        <span class="ws-title-chip">{{ current_org.name }}</span>
       </div>
-      <a href="{{ url_for('monthly_calendar', org_id=org_id, year=next.year, month=next.month) }}" class="btn btn-sm">›</a>
-      <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" class="btn btn-sm">Today</a>
-      <div class="view-switch">
-        <span class="btn btn-sm" style="background:#1f3a5f;">Month</span>
-        <a href="{{ url_for('calendar', org_id=org_id) }}" class="btn btn-sm">Week</a>
-        <a href="{{ url_for('day_view', org_id=org_id) }}" class="btn btn-sm">Day</a>
-        <a href="{{ url_for('agenda', org_id=org_id) }}" class="btn btn-sm">Agenda</a>
+      <p>Plan, organize and monitor your organization's content publishing workflow.</p>
+      <div class="cal-hero-meta">
+        <span class="cal-meta-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+          {{ month_name }} {{ year }}
+        </span>
+        <span class="cal-meta-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7 15.3 7M8.7 13.3l6.6 3.7"/></svg>
+          {{ month_stats.active_platforms }} active platform{{ '' if month_stats.active_platforms == 1 else 's' }}
+        </span>
+        <span class="cal-meta-item"><span class="ws-status {{ 'level-green' if month_stats.pct >= 70 else ('level-medium' if month_stats.pct >= 30 else 'level-muted') }}">{{ month_stats.pct }}% complete</span></span>
       </div>
     </div>
-  </div>
-
-  <div class="month-grid">
-    {% for w in DAYS_OF_WEEK %}
-    <div class="month-weekday">{{ w }}</div>
-    {% endfor %}
-
-    {% for week in weeks %}
-      {% for day in week %}
-        {% if day is none %}
-          <div class="month-day empty"></div>
-        {% else %}
-          {% set used_ids = day.used_ids %}
-          <div class="month-day {% if day.is_today %}today{% endif %}{% if day.iso < today.isoformat() %} past{% endif %}"
-               data-date="{{ day.iso }}">
-            <span class="month-day-number">{{ day.date.day }}</span>
-            {% for task in day.tasks %}
-              <div class="month-task-wrap" style="position:relative;">
-                <button class="month-task status-{{ task.status }}{% if task.content and task.content != task.default_content %} has-content{% endif %}"
-                        data-id="{{ task.id }}"
-                        data-task-date="{{ task.task_date }}"
-                        draggable="true"
-                        onclick="openTaskDrawer({{ task.id }})">
-                  <span class="task-dot"></span>
-                  <span class="task-label">{{ task.name }}</span>
-                </button>
-                <button class="month-task-remove" data-task-id="{{ task.id }}" title="Remove platform">×</button>
-              </div>
-            {% endfor %}
-            {% if day.iso >= today.isoformat() and used_ids|length < platforms|length %}
-              <div class="day-add">
-                <select class="add-platform-select">
-                  <option value="">+ Add platform</option>
-                  {% for p in platforms if p.id not in used_ids %}
-                  <option value="{{ p.id }}">{{ p.name }}</option>
-                  {% endfor %}
-                </select>
-                <button class="btn btn-sm add-btn" onclick="addTask('{{ day.iso }}', this)">Add</button>
-              </div>
-            {% endif %}
-
-            {% if day.total > 0 %}
-            <div class="day-progress">
-              <div class="day-progress-label" style="font-size:0.7rem;color:#a1a1aa;display:flex;justify-content:space-between;margin-bottom:2px;">
-                <span>Progress</span>
-                <span>{{ day.done }} / {{ day.total }}</span>
-              </div>
-              <div class="progress-bar">
-                <div class="progress-fill" style="width: {{ day.pct }}%;"></div>
-              </div>
-            </div>
-            {% endif %}
-          </div>
-        {% endif %}
-      {% endfor %}
-    {% endfor %}
-  </div>
-
-  <div class="month-mobile-list" aria-label="Month at a glance">
-    <div class="month-mobile-head">{{ month_name }} {{ year }} · tap a day to open it</div>
-    {% for week in weeks %}
-      {% for day in week %}
-        {% if day %}
-        <a class="month-mobile-day {% if day.is_today %}today{% endif %}" href="{{ url_for('day_view', org_id=org_id, date=day.iso) }}">
-          <span class="mmd-date">
-            <span class="mmd-dow">{{ day.date.strftime('%a') }}</span>
-            <strong>{{ day.date.day }}</strong>
-          </span>
-          <span class="mmd-main">
-            {% if day.tasks %}
-              <span class="mmd-summary">{{ day.tasks|length }} task{{ '' if day.tasks|length == 1 else 's' }}</span>
-              <span class="mmd-platforms">{{ day.tasks | map(attribute='name') | join(' · ') }}</span>
-            {% else %}
-              <span class="mmd-summary muted">No tasks</span>
-            {% endif %}
-          </span>
-          {% if day.total %}
-          <span class="mmd-progress">{{ day.done }}/{{ day.total }}</span>
-          {% endif %}
+    <div class="ws-hero-actions cal-hero-actions">
+      <div class="cal-nav-group" role="group" aria-label="Calendar navigation">
+        <a href="{{ url_for('monthly_calendar', org_id=org_id, year=prev.year, month=prev.month) }}" class="ws-icon-btn" aria-label="Previous month" title="Previous month">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
         </a>
-        {% endif %}
-      {% endfor %}
-    {% endfor %}
-  </div>
+        <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" class="ws-btn ws-btn-ghost">Today</a>
+        <a href="{{ url_for('monthly_calendar', org_id=org_id, year=next.year, month=next.month) }}" class="ws-icon-btn" aria-label="Next month" title="Next month">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </a>
+      </div>
+      <div class="ws-view-switch cal-view-switch" role="group" aria-label="Calendar view">
+        <a href="{{ url_for('monthly_calendar', org_id=org_id, year=year, month=month) }}" class="active" aria-current="page">Month</a>
+        <a href="{{ url_for('calendar', org_id=org_id) }}">Week</a>
+        <a href="{{ url_for('day_view', org_id=org_id) }}">Day</a>
+        <a href="{{ url_for('agenda', org_id=org_id) }}">Agenda</a>
+      </div>
+      <button type="button" class="ws-btn" id="cal-generate-week">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="3"/></svg>
+        Generate week
+      </button>
+      <button type="button" class="ws-btn ws-btn-primary" id="cal-add-content">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        Add content
+      </button>
+    </div>
+  </header>
 
-  <div class="cal-hint" style="margin-top:0.75rem;font-size:0.8rem;color:#a1a1aa;">
-    Click a platform task to open its details drawer. Drag a task onto another day to reschedule it. Use + Add platform to schedule, × to remove any task. Past dates are read-only in the drawer.
-  </div>
+  <section class="ws-metrics cal-metrics" aria-label="Calendar metrics">
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-violet" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
+      <div><span class="ws-metric-label">Scheduled</span><strong data-kpi="total">{{ month_stats.total }}</strong><small>Tasks on the {{ month_name }} calendar</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-green" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg></span>
+      <div><span class="ws-metric-label">Completed</span><strong data-kpi="done">{{ month_stats.done }}</strong><small>Status marked done</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-amber" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+      <div><span class="ws-metric-label">Pending</span><strong data-kpi="pending">{{ month_stats.pending }}</strong><small>Still awaiting completion</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-cyan" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/></svg></span>
+      <div><span class="ws-metric-label">Drafted content</span><strong data-kpi="drafted">{{ month_stats.drafted }}</strong><small>Custom or generated copy</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-cyan" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7 15.3 7M8.7 13.3l6.6 3.7"/></svg></span>
+      <div><span class="ws-metric-label">Active platforms</span><strong data-kpi="platforms">{{ month_stats.active_platforms }}</strong><small>Channels in the schedule</small></div>
+    </article>
+  </section>
+
+  <section class="cal-month-progress" aria-label="Monthly progress">
+    <div class="cal-month-progress-head">
+      <div>
+        <span class="ws-metric-label">Monthly completion</span>
+        <strong data-month-pct>{{ month_stats.pct }}%</strong>
+      </div>
+      <div class="cal-month-progress-counts">
+        <span><b data-month-done>{{ month_stats.done }}</b> completed</span>
+        <span><b data-month-pending>{{ month_stats.pending }}</b> pending</span>
+        <span><b data-month-total>{{ month_stats.total }}</b> scheduled</span>
+      </div>
+    </div>
+    {% set mp = 'tier-green' if month_stats.pct >= 100 else ('tier-cyan' if month_stats.pct >= 70 else ('tier-amber' if month_stats.pct >= 30 else ('tier-rose' if month_stats.pct > 0 else 'tier-muted'))) %}
+    <div class="cal-progress-track {{ mp }}" role="progressbar" aria-valuenow="{{ month_stats.pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Monthly completion">
+      <span data-month-bar style="width: {{ month_stats.pct }}%"></span>
+    </div>
+  </section>
+
+  <section class="ws-panel cal-panel" aria-label="Calendar">
+    <div class="ws-panel-head cal-toolbar">
+      <div class="cal-toolbar-left">
+        <h2>{{ month_name }} {{ year }}</h2>
+        <span class="ws-result-count" id="cal-result-count">{{ month_stats.total }} tasks</span>
+      </div>
+      <div class="cal-toolbar-right">
+        <label class="ws-search cal-search" for="cal-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+          <input type="search" id="cal-search" placeholder="Search tasks" autocomplete="off" aria-label="Search tasks">
+        </label>
+        <select class="ws-select" id="cal-platform-filter" aria-label="Filter by platform">
+          <option value="">All platforms</option>
+          {% for p in platforms %}<option value="{{ p.id }}">{{ p.name }}{% if p.format %} · {{ p.format }}{% endif %}</option>{% endfor %}
+        </select>
+        <select class="ws-select" id="cal-tier-filter" aria-label="Filter by tier">
+          <option value="">All tiers</option>
+          {% for tier in tiers %}<option value="{{ tier }}">{{ tier }}</option>{% endfor %}
+        </select>
+        <select class="ws-select" id="cal-status-filter" aria-label="Filter by status">
+          <option value="">Any status</option>
+          <option value="pending">Pending</option>
+          <option value="done">Done</option>
+          <option value="skip">Skipped</option>
+        </select>
+        <select class="ws-select" id="cal-readiness-filter" aria-label="Filter by content readiness">
+          <option value="">Any content</option>
+          <option value="drafted">Drafted</option>
+          <option value="template">Template only</option>
+        </select>
+        <label class="ws-toggle" for="cal-hide-empty">
+          <input type="checkbox" id="cal-hide-empty">
+          <span>Hide empty</span>
+        </label>
+        <select class="ws-select cal-density-select" id="cal-density" aria-label="Calendar density">
+          <option value="comfortable">Comfortable</option>
+          <option value="compact">Compact</option>
+        </select>
+        <button type="button" class="ws-btn ws-btn-ghost" id="cal-clear-filters">Clear</button>
+      </div>
+    </div>
+
+    <div class="month-grid cal-grid" id="cal-grid">
+      {% for w in DAYS_OF_WEEK %}
+      <div class="month-weekday">{{ w }}</div>
+      {% endfor %}
+
+      {% for week in weeks %}
+        {% for day in week %}
+          {% if day is none %}
+            <div class="month-day cal-day is-blank" aria-hidden="true"></div>
+          {% else %}
+            {% set pr = 'tier-green' if day.pct >= 100 else ('tier-cyan' if day.pct >= 70 else ('tier-amber' if day.pct >= 30 else ('tier-rose' if day.pct > 0 else 'tier-muted'))) %}
+            <div class="month-day cal-day {% if day.is_today %}is-today{% endif %}{% if day.iso < today_iso %} is-past{% endif %}{% if day.total == 0 %} is-empty{% endif %}"
+                 data-date="{{ day.iso }}" data-total="{{ day.total }}" data-done="{{ day.done }}">
+              <div class="cal-day-head">
+                <button type="button" class="cal-day-date" data-day-open="{{ day.iso }}" aria-label="Open details for {{ day.date.strftime('%A, %d %B') }}">{{ day.date.day }}</button>
+                <div class="cal-ring {{ pr }}" style="--pct: {{ day.pct }}" role="img" aria-label="{{ day.pct }} percent complete, {{ day.done }} of {{ day.total }} tasks done">
+                  <span>{{ day.pct }}%</span>
+                </div>
+              </div>
+              <div class="cal-day-meta">
+                <span data-day-count>{{ day.done }}/{{ day.total }} completed</span>
+                {% if day.is_today %}<span class="cal-today-tag">Today</span>{% endif %}
+              </div>
+              <div class="cal-tasks">
+                {% for task in day.tasks %}
+                  {% set tcls = 'status-skip' if task.status == 'skip' else ('status-done' if task.status == 'done' else ('status-overdue' if day.iso < today_iso else ('status-today' if day.is_today else 'status-future'))) %}
+                  {% set tier_num = (task.tier or '').split(' ')[-1] %}
+                  <button type="button"
+                          class="cal-task month-task {{ tcls }} tier-{{ tier_num }}{% if task.has_content %} has-content{% endif %}"
+                          data-task-id="{{ task.id }}"
+                          data-task-date="{{ task.task_date }}"
+                          data-platform-id="{{ task.platform_id }}"
+                          data-platform="{{ task.name }}"
+                          data-task-title="{{ task.title or '' }}"
+                          data-format="{{ task.format or '' }}"
+                          data-tier="{{ task.tier or '' }}"
+                          data-status="{{ task.status }}"
+                          data-has-content="{{ '1' if task.has_content else '0' }}"
+                          data-time="{{ task.best_time or '' }}"
+                          draggable="true"
+                          title="{{ task.name }}{% if task.format %} · {{ task.format }}{% endif %}{% if task.best_time %} · {{ task.best_time }}{% endif %}">
+                    <span class="cal-task-mark" aria-hidden="true">{{ (task.name or '?')[0]|upper }}</span>
+                    <span class="task-label">{{ task.name }}</span>
+                    <span class="cal-task-status" aria-hidden="true"></span>
+                    <span class="cal-task-ready {{ 'is-drafted' if task.has_content else 'is-template' }}"
+                          title="{{ 'Content drafted' if task.has_content else 'Default template only' }}"
+                          aria-label="{{ 'Content drafted' if task.has_content else 'Default template only' }}"></span>
+                  </button>
+                {% endfor %}
+                <button type="button" class="cal-more" data-day-open="{{ day.iso }}" hidden>+0 more</button>
+              </div>
+              <button type="button" class="cal-quick-add" data-day-open="{{ day.iso }}" aria-label="Add content on {{ day.date.strftime('%d %B') }}" title="Add content">+</button>
+            </div>
+          {% endif %}
+        {% endfor %}
+      {% endfor %}
+    </div>
+
+    <div class="month-mobile-list cal-mobile-list" id="cal-mobile-list" aria-label="Month at a glance">
+      <div class="month-mobile-head">{{ month_name }} {{ year }}</div>
+      {% for week in weeks %}
+        {% for day in week %}
+          {% if day %}
+            {% set pr = 'tier-green' if day.pct >= 100 else ('tier-cyan' if day.pct >= 70 else ('tier-amber' if day.pct >= 30 else ('tier-rose' if day.pct > 0 else 'tier-muted'))) %}
+            <button type="button" class="month-mobile-day cal-mobile-day {% if day.is_today %}today{% endif %}{% if day.total == 0 %} is-empty{% endif %}" data-day-open="{{ day.iso }}" data-date="{{ day.iso }}">
+              <span class="mmd-date"><span class="mmd-dow">{{ day.date.strftime('%a') }}</span><strong>{{ day.date.day }}</strong></span>
+              <span class="mmd-main">
+                {% if day.tasks %}
+                  <span class="mmd-summary">{{ day.tasks|length }} task{{ '' if day.tasks|length == 1 else 's' }}</span>
+                  <span class="mmd-platforms">{{ day.tasks | map(attribute='name') | join(' · ') }}</span>
+                {% else %}
+                  <span class="mmd-summary muted">No tasks</span>
+                {% endif %}
+              </span>
+              <span class="cal-mobile-progress">
+                <span class="cal-mobile-bar {{ pr }}"><span style="width: {{ day.pct }}%"></span></span>
+                <span class="mmd-progress">{{ day.pct }}%</span>
+              </span>
+            </button>
+          {% endif %}
+        {% endfor %}
+      {% endfor %}
+    </div>
+  </section>
+</div>
+
+<!-- Day detail drawer -->
+<div id="day-drawer" class="ws-drawer" aria-hidden="true">
+  <div class="ws-drawer-backdrop" data-close-day-drawer></div>
+  <aside class="ws-drawer-panel day-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="day-drawer-title">
+    <header class="day-drawer-head">
+      <div class="day-drawer-heading">
+        <span class="ws-eyebrow">Day plan</span>
+        <h2 id="day-drawer-title">Select a day</h2>
+        <span class="day-drawer-sub" id="day-drawer-sub"></span>
+      </div>
+      <div class="day-drawer-head-actions">
+        <button type="button" class="ws-icon-btn" id="day-drawer-close" aria-label="Close day details" title="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="day-drawer-progress">
+      <div class="cal-ring cal-ring-lg" id="day-drawer-ring" style="--pct: 0"><span>0%</span></div>
+      <div class="day-drawer-progress-copy">
+        <strong id="day-drawer-pct">0% complete</strong>
+        <span id="day-drawer-counts">0 of 0 tasks completed</span>
+        <div class="cal-progress-track tier-muted" id="day-drawer-track"><span id="day-drawer-bar" style="width: 0%"></span></div>
+      </div>
+    </div>
+
+    <div class="day-drawer-tools">
+      <label class="ws-search day-drawer-search" for="day-drawer-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+        <input type="search" id="day-drawer-search" placeholder="Filter tasks" autocomplete="off" aria-label="Filter tasks in this day">
+      </label>
+      <select class="ws-select" id="day-drawer-sort" aria-label="Sort day tasks">
+        <option value="time">Sort by time</option>
+        <option value="platform">Sort by platform</option>
+        <option value="status">Sort by status</option>
+      </select>
+    </div>
+
+    <div class="day-drawer-scroll">
+      <ul class="day-drawer-tasks" id="day-drawer-tasks" aria-live="polite"></ul>
+      <div class="ws-empty-state day-drawer-empty" id="day-drawer-empty" hidden>
+        <h3>No tasks for this day</h3>
+        <p>Add content using the platform list below to start the day's schedule.</p>
+      </div>
+    </div>
+
+    <footer class="day-drawer-add">
+      <div class="day-drawer-add-row">
+        <select class="ws-select day-drawer-platform" id="day-drawer-platform" aria-label="Choose a platform to add">
+          <option value="">Choose platform…</option>
+          {% for p in platforms if p.active %}<option value="{{ p.id }}">{{ p.name }}{% if p.format %} · {{ p.format }}{% endif %}</option>{% endfor %}
+        </select>
+        <button type="button" class="ws-btn ws-btn-primary" id="day-drawer-add-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          Add content
+        </button>
+      </div>
+      <p class="day-drawer-add-hint" id="day-drawer-add-hint">Tasks are created with the platform's default template.</p>
+    </footer>
+  </aside>
 </div>
 
 {% include "_task_drawer.html" %}
+<script type="application/json" id="calendar-days-data">{{ calendar_days|tojson }}</script>
+<script type="application/json" id="calendar-platforms-data">{{ platforms_data|tojson }}</script>
+<script type="application/json" id="calendar-config">{{ {'today': today_iso, 'orgId': org_id, 'month': month, 'year': year}|tojson }}</script>
 {% endblock %}
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='task_drawer.js') }}"></script>
-<script>
-function moveTask(taskId, targetDate) {
-  fetch('/api/task/' + taskId, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ task_date: targetDate })
-  })
-    .then(function (r) { return r.json().then(function (data) { return { status: r.status, data: data }; }); })
-    .then(function (res) {
-      if (res.status === 200 && res.data.ok) {
-        showToast('Task moved to ' + targetDate, 'success');
-        setTimeout(function () { location.reload(); }, 550);
-      } else {
-        showSaveError(res.data.error || 'Could not move task.');
-      }
-    })
-    .catch(function () { showSaveError('Could not move task — server unreachable'); });
-}
-
-function addTask(dateStr, btn) {
-  if (dateStr < todayIso) return showInfoModal('Cannot add tasks to past dates.');
-  const select = btn.previousElementSibling;
-  const platformId = select ? select.value : '';
-  if (!platformId) return showInfoModal('Select a platform from the dropdown.');
-  fetch('/api/tasks', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ task_date: dateStr, platform_id: parseInt(platformId, 10) })
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (data) {
-      if (data.ok) {
-        location.reload();
-      } else if (data.error && data.error.includes('already exists')) {
-        showInfoModal('A task for this platform already exists on that day.');
-        setTimeout(function () { location.reload(); }, 700);
-      } else {
-        showInfoModal('Failed to add: ' + (data.error || 'unknown'));
-      }
-    })
-    .catch(function () { showInfoModal('Failed to add task — server unreachable'); });
-}
-
-document.querySelectorAll('.month-task').forEach(function (el) {
-  el.addEventListener('dragstart', function (e) {
-    draggedTaskId = el.dataset.id;
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', draggedTaskId);
-    el.classList.add('dragging');
-  });
-  el.addEventListener('dragend', function () {
-    el.classList.remove('dragging');
-    draggedTaskId = null;
-  });
-});
-
-document.querySelectorAll('.month-day[data-date]').forEach(function (day) {
-  const date = day.dataset.date;
-  const isPast = day.classList.contains('past');
-  day.addEventListener('dragover', function (e) {
-    if (isPast) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    day.classList.add('drag-over');
-  });
-  day.addEventListener('dragleave', function (e) {
-    if (!day.contains(e.relatedTarget)) day.classList.remove('drag-over');
-  });
-  day.addEventListener('drop', function (e) {
-    e.preventDefault();
-    day.classList.remove('drag-over');
-    if (isPast) {
-      showSaveError('Past dates cannot receive tasks.');
-      return;
-    }
-    const taskId = draggedTaskId || e.dataTransfer.getData('text/plain');
-    if (!taskId) return;
-    const source = document.querySelector('.month-task[data-id="' + taskId + '"]');
-    if (source && source.dataset.taskDate === date) return;
-    moveTask(taskId, date);
-  });
-});
-</script>
+<script src="{{ url_for('static', filename='calendar.js') }}"></script>
 {% endblock %}

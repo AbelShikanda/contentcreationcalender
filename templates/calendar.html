@@ -1,47 +1,100 @@
 {% extends "base.html" %}
+{% block body_class %}workspace-page calendar-page week-page{% endblock %}
 {% block content %}
-<div class="card">
-  <div class="card-header">
-    <div>
-      <h1 style="margin:0;font-size:1.35rem;">Weekly Calendar</h1>
-      <span class="small">Week starting {{ week_start }}</span>
+{% set today_iso = today.isoformat() %}
+<div class="ws-shell calendar-shell">
+  <header class="ws-hero cal-hero">
+    <div class="ws-hero-copy">
+      <span class="ws-eyebrow"><span class="ws-live-dot tone-green" aria-hidden="true"></span> Content operations</span>
+      <div class="ws-title-row">
+        <h1>Week view</h1>
+        <span class="ws-title-chip">{{ current_org.name }}</span>
+      </div>
+      <p>{{ week_label }} · review the week ahead and open any task to edit or reschedule it.</p>
     </div>
-    <div class="view-switch">
-      <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" class="btn btn-sm">Month</a>
-      <span class="btn btn-sm" style="background:#1f3a5f;">Week</span>
-      <a href="{{ url_for('day_view', org_id=org_id) }}" class="btn btn-sm">Day</a>
-      <a href="{{ url_for('agenda', org_id=org_id) }}" class="btn btn-sm">Agenda</a>
+    <div class="ws-hero-actions cal-hero-actions">
+      <div class="cal-nav-group" role="group" aria-label="Week navigation">
+        <a href="{{ url_for('calendar', org_id=org_id, start=prev_week.isoformat()) }}" class="ws-icon-btn" aria-label="Previous week" title="Previous week">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        </a>
+        <a href="{{ url_for('calendar', org_id=org_id) }}" class="ws-btn ws-btn-ghost">Today</a>
+        <a href="{{ url_for('calendar', org_id=org_id, start=next_week.isoformat()) }}" class="ws-icon-btn" aria-label="Next week" title="Next week">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </a>
+      </div>
+      <div class="ws-view-switch cal-view-switch" role="group" aria-label="Calendar view">
+        <a href="{{ url_for('monthly_calendar', org_id=org_id) }}">Month</a>
+        <a href="{{ url_for('calendar', org_id=org_id) }}" class="active" aria-current="page">Week</a>
+        <a href="{{ url_for('day_view', org_id=org_id) }}">Day</a>
+        <a href="{{ url_for('agenda', org_id=org_id) }}">Agenda</a>
+      </div>
     </div>
-  </div>
+  </header>
 
-  <div class="week-scroll">
-    <div class="week-grid">
+  <section class="ws-panel cal-panel" aria-label="Weekly schedule">
+    <div class="ws-panel-head cal-toolbar">
+      <div class="cal-toolbar-left">
+        <h2>{{ week_label }}</h2>
+        <span class="ws-result-count">{{ days | sum(attribute='total') }} tasks this week</span>
+      </div>
+      <div class="cal-toolbar-right">
+        <span class="ws-chip">Done {{ days | sum(attribute='done') }}</span>
+        <span class="ws-chip">Pending {{ days | sum(attribute='pending') }}</span>
+      </div>
+    </div>
+
+    <div class="week-cal-grid">
       {% for d in days %}
-      <div class="day-col">
-        <div class="day-header">
-          <span>{{ d.label }}</span>
-          <a href="{{ url_for('day_view', org_id=org_id, date=d.date) }}" class="small" style="color:#93c5fd;">Open</a>
+      {% set pr = 'tier-green' if d.pct >= 100 else ('tier-cyan' if d.pct >= 70 else ('tier-amber' if d.pct >= 30 else ('tier-rose' if d.pct > 0 else 'tier-muted'))) %}
+      <section class="week-day-col {% if d.is_today %}is-today{% endif %}{% if d.is_past %} is-past{% endif %}{% if d.total == 0 %} is-empty{% endif %}">
+        <header class="week-day-head">
+          <div class="week-day-date">
+            <span class="week-day-dow">{{ d.short }}</span>
+            <strong>{{ d.day_num }}</strong>
+            <span class="week-day-month">{{ d.month }}</span>
+          </div>
+          <div class="cal-ring week-ring {{ pr }}" style="--pct: {{ d.pct }}" role="img" aria-label="{{ d.pct }} percent complete">
+            <span>{{ d.pct }}%</span>
+          </div>
+        </header>
+        <div class="week-day-meta">
+          <a href="{{ url_for('day_view', org_id=org_id, date=d.date) }}">{{ d.done }}/{{ d.total }} done</a>
+          <span>{{ d.pending }} pending</span>
         </div>
-        <ul class="day-tasks">
+        <ul class="week-task-list">
           {% for t in d.tasks %}
-          <li class="day-task tier-{{ t.tier.split(' ')[-1] }}{% if t.content and t.content != t.default_content %} has-content{% endif %}">
-            <div class="week-task-top">
-              <span class="feed-time">{{ t.best_time or '—' }}</span>
-              <span class="pill {{ 'green' if t.status == 'done' else ('amber' if t.status == 'pending' else '') }}">{{ t.status }}</span>
-            </div>
-            <strong>{{ t.name }}</strong>
-            <span class="small">{{ t.format }}</span>
-            {% if t.content and t.content != t.default_content %}
-            <span class="has-content-dot" title="Customized / generated content"></span>
-            {% endif %}
-          </li>
+            {% set tcls = 'status-skip' if t.status == 'skip' else ('status-done' if t.status == 'done' else ('status-overdue' if d.is_past else ('status-today' if d.is_today else 'status-future'))) %}
+            {% set tier_num = (t.tier or '').split(' ')[-1] %}
+            <li>
+              <button type="button" class="week-task {{ tcls }} tier-{{ tier_num }}{% if t.has_content %} has-content{% endif %}" data-task-id="{{ t.id }}">
+                <span class="week-task-top">
+                  <span class="feed-time">{{ t.best_time or 'Any time' }}</span>
+                  <span class="week-task-status">{{ t.status }}</span>
+                </span>
+                <strong>{{ t.name }}</strong>
+                <span class="week-task-meta">{{ t.format or 'Content' }}</span>
+                <span class="week-task-flags">
+                  {% if t.tier %}<span class="week-tier-mark">{{ t.tier }}</span>{% endif %}
+                  {% if t.has_content %}<span class="cal-task-ready" title="Content drafted" aria-label="Content drafted"></span>{% endif %}
+                </span>
+              </button>
+            </li>
           {% else %}
-          <li class="day-task empty">No tasks</li>
+            <li class="week-task-empty">
+              <a class="ws-btn ws-btn-ghost" href="{{ url_for('day_view', org_id=org_id, date=d.date) }}">Open day</a>
+            </li>
           {% endfor %}
         </ul>
-      </div>
+      </section>
       {% endfor %}
     </div>
-  </div>
+  </section>
 </div>
+
+{% include "_task_drawer.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='task_drawer.js') }}"></script>
+<script src="{{ url_for('static', filename='calendar.js') }}"></script>
 {% endblock %}

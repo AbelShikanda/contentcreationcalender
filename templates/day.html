@@ -1,43 +1,114 @@
 {% extends "base.html" %}
+{% block body_class %}workspace-page calendar-page day-page{% endblock %}
 {% block content %}
-<div class="card">
-  <div class="card-header">
-    <div class="cal-nav" style="margin:0;">
-      <a href="{{ url_for('day_view', org_id=org_id, date=prev_day.isoformat()) }}" class="btn btn-sm">‹</a>
-      <div>
-        <h1 style="margin:0;font-size:1.35rem;">{{ selected.strftime('%A, %d %B %Y') }}</h1>
-        <span class="small">{{ done }}/{{ tasks|length }} done &bull; {{ pct }}%</span>
+{% set today_iso = today.isoformat() %}
+<div class="ws-shell calendar-shell">
+  <header class="ws-hero cal-hero">
+    <div class="ws-hero-copy">
+      <span class="ws-eyebrow"><span class="ws-live-dot tone-green" aria-hidden="true"></span> Content operations</span>
+      <div class="ws-title-row">
+        <h1>{{ selected.strftime('%A') }}</h1>
+        <span class="ws-title-chip">{{ selected.strftime('%d %B %Y') }}</span>
       </div>
-      <a href="{{ url_for('day_view', org_id=org_id, date=next_day.isoformat()) }}" class="btn btn-sm">›</a>
-      <a href="{{ url_for('day_view', org_id=org_id, date=today.isoformat()) }}" class="btn btn-sm">Today</a>
-      <div class="view-switch">
-        <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" class="btn btn-sm">Month</a>
-        <a href="{{ url_for('calendar', org_id=org_id) }}" class="btn btn-sm">Week</a>
-        <span class="btn btn-sm" style="background:#1f3a5f;">Day</span>
-        <a href="{{ url_for('agenda', org_id=org_id) }}" class="btn btn-sm">Agenda</a>
+      <p>Chronological view of the day's publishing plan. Times appear where a real clock time is set.</p>
+    </div>
+    <div class="ws-hero-actions cal-hero-actions">
+      <div class="cal-nav-group" role="group" aria-label="Day navigation">
+        <a href="{{ url_for('day_view', org_id=org_id, date=prev_day.isoformat()) }}" class="ws-icon-btn" aria-label="Previous day" title="Previous day">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        </a>
+        <a href="{{ url_for('day_view', org_id=org_id, date=today_iso) }}" class="ws-btn ws-btn-ghost">Today</a>
+        <a href="{{ url_for('day_view', org_id=org_id, date=next_day.isoformat()) }}" class="ws-icon-btn" aria-label="Next day" title="Next day">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </a>
+      </div>
+      <div class="ws-view-switch cal-view-switch" role="group" aria-label="Calendar view">
+        <a href="{{ url_for('monthly_calendar', org_id=org_id) }}">Month</a>
+        <a href="{{ url_for('calendar', org_id=org_id) }}">Week</a>
+        <a href="{{ url_for('day_view', org_id=org_id, date=selected.isoformat()) }}" class="active" aria-current="page">Day</a>
+        <a href="{{ url_for('agenda', org_id=org_id) }}">Agenda</a>
+      </div>
+      <a href="{{ url_for('scheduler', org_id=org_id) }}" class="ws-btn ws-btn-primary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        Open scheduler
+      </a>
+    </div>
+  </header>
+
+  <section class="ws-metrics day-metrics" aria-label="Day metrics">
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-violet" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
+      <div><span class="ws-metric-label">Scheduled</span><strong>{{ tasks|length }}</strong><small>Tasks on this day</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-green" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg></span>
+      <div><span class="ws-metric-label">Completed</span><strong>{{ done }}</strong><small>{{ pct }}% of the day done</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-amber" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+      <div><span class="ws-metric-label">Pending</span><strong>{{ pending }}</strong><small>Awaiting completion</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-cyan" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/></svg></span>
+      <div><span class="ws-metric-label">Drafted content</span><strong>{{ drafted }}</strong><small>Custom or generated copy</small></div>
+    </article>
+  </section>
+
+  <section class="ws-panel day-panel" aria-label="Day timeline">
+    <div class="ws-panel-head cal-toolbar">
+      <div class="cal-toolbar-left">
+        <h2>{{ selected.strftime('%A, %d %B') }}</h2>
+        <span class="ws-result-count">{{ done }}/{{ tasks|length }} done · {{ pct }}%</span>
+      </div>
+      {% set pr = 'tier-green' if pct >= 100 else ('tier-cyan' if pct >= 70 else ('tier-amber' if pct >= 30 else ('tier-rose' if pct > 0 else 'tier-muted'))) %}
+      <div class="cal-progress-track day-top-progress {{ pr }}" role="progressbar" aria-valuenow="{{ pct }}" aria-valuemin="0" aria-valuemax="100">
+        <span style="width: {{ pct }}%"></span>
       </div>
     </div>
-  </div>
 
-  {% if tasks %}
-  <ul class="task-feed">
-    {% for t in tasks %}
-    <li class="task-feed-row">
-      <span class="feed-time">{{ t.best_time or '—' }}</span>
-      <span class="feed-body">
-        <span class="feed-title">{{ t.name }} <span class="tier tier-{{ t.tier.split(' ')[-1] }}">{{ t.tier }}</span></span>
-        <span class="feed-sub">{{ (t.content or t.format or '')[:180] }}</span>
-        {% if t.link %}<a href="{{ t.link }}" target="_blank" rel="noopener" class="small">Open link</a>{% endif %}
-      </span>
-      <span class="pill {{ 'green' if t.status == 'done' else ('amber' if t.status == 'pending' else '') }}">{{ t.status }}</span>
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <div class="empty-state">
-    <p>No tasks scheduled for this day.</p>
-    <a href="{{ url_for('scheduler', org_id=org_id) }}" class="btn btn-sm">Generate a schedule</a>
-  </div>
-  {% endif %}
+    {% if tasks %}
+    <ol class="day-timeline">
+      {% for t in tasks %}
+        {% set is_clock = t.best_time and t.best_time|length == 5 and t.best_time[2] == ':' %}
+        {% set tcls = 'status-skip' if t.status == 'skip' else ('status-done' if t.status == 'done' else ('status-overdue' if selected < today else ('status-today' if selected == today else 'status-future'))) %}
+        {% set tier_num = (t.tier or '').split(' ')[-1] %}
+        <li class="day-timeline-row {{ tcls }} tier-{{ tier_num }}">
+          <span class="day-timeline-time {{ 'is-clock' if is_clock else 'is-label' }}">
+            {% if is_clock %}
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            {% endif %}
+            {{ t.best_time or 'Any time' }}
+          </span>
+          <button type="button" class="day-timeline-card" data-task-id="{{ t.id }}">
+            <span class="day-timeline-main">
+              <span class="cal-task-mark" aria-hidden="true">{{ (t.name or '?')[0]|upper }}</span>
+              <span class="day-timeline-body">
+                <span class="day-timeline-title">{{ t.title or t.name }}</span>
+                <span class="day-timeline-meta">{{ t.name }}{% if t.format %} · {{ t.format }}{% endif %}</span>
+              </span>
+            </span>
+            <span class="day-timeline-flags">
+              {% if t.has_content %}<span class="ws-status level-cyan">Drafted</span>{% else %}<span class="ws-status level-muted">Template</span>{% endif %}
+              <span class="day-timeline-status">{{ t.status }}</span>
+            </span>
+          </button>
+        </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <div class="ws-empty-state">
+      <h3>No tasks scheduled</h3>
+      <p>Nothing is planned for this day. Generate a schedule or add content from the calendar.</p>
+      <a href="{{ url_for('scheduler', org_id=org_id) }}" class="ws-btn ws-btn-primary">Generate a schedule</a>
+    </div>
+    {% endif %}
+  </section>
 </div>
+
+{% include "_task_drawer.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='task_drawer.js') }}"></script>
+<script src="{{ url_for('static', filename='calendar.js') }}"></script>
 {% endblock %}

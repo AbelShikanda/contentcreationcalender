@@ -1,45 +1,137 @@
 {% extends "base.html" %}
+{% block body_class %}workspace-page calendar-page agenda-page{% endblock %}
 {% block content %}
-<div class="card">
-  <div class="card-header">
-    <div>
-      <h1 style="margin:0;font-size:1.35rem;">Agenda</h1>
-      <span class="small">{{ range_start.strftime('%d %b') }} – {{ range_end.strftime('%d %b %Y') }} &bull; 30 days</span>
-    </div>
-    <div class="view-switch">
-      <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" class="btn btn-sm">Month</a>
-      <a href="{{ url_for('calendar', org_id=org_id) }}" class="btn btn-sm">Week</a>
-      <a href="{{ url_for('day_view', org_id=org_id) }}" class="btn btn-sm">Day</a>
-      <span class="btn btn-sm" style="background:#1f3a5f;">Agenda</span>
-    </div>
-  </div>
-
-  {% if days %}
-    {% for day in days %}
-    <div class="agenda-day">
-      <div class="agenda-day-head">
-        <span>{{ day.label }}</span>
-        <span class="muted">{{ day.tasks|length }} task{{ '' if day.tasks|length == 1 else 's' }}</span>
+{% set today_iso = today.strftime('%Y-%m-%d') %}
+<div class="ws-shell calendar-shell" id="agenda-app">
+  <header class="ws-hero cal-hero">
+    <div class="ws-hero-copy">
+      <span class="ws-eyebrow"><span class="ws-live-dot tone-green" aria-hidden="true"></span> Content operations</span>
+      <div class="ws-title-row">
+        <h1>Agenda</h1>
+        <span class="ws-title-chip">{{ current_org.name }}</span>
       </div>
-      <ul class="task-feed">
-        {% for t in day.tasks %}
-        <li class="task-feed-row">
-          <span class="feed-time">{{ t.best_time or '—' }}</span>
-          <span class="feed-body">
-            <span class="feed-title">{{ t.name }} <span class="tier tier-{{ t.tier.split(' ')[-1] }}">{{ t.tier }}</span></span>
-            <span class="feed-sub">{{ (t.content or t.format or '')[:140] }}</span>
-          </span>
-          <span class="pill {{ 'green' if t.status == 'done' else ('amber' if t.status == 'pending' else '') }}">{{ t.status }}</span>
-        </li>
-        {% endfor %}
-      </ul>
+      <p>{{ range_start.strftime('%d %b') }} – {{ range_end.strftime('%d %b %Y') }} · the next 30 days grouped by date.</p>
     </div>
-    {% endfor %}
-  {% else %}
-  <div class="empty-state">
-    <p>Nothing scheduled in the next 30 days.</p>
-    <a href="{{ url_for('scheduler', org_id=org_id) }}" class="btn btn-sm">Generate a schedule</a>
-  </div>
-  {% endif %}
+    <div class="ws-hero-actions cal-hero-actions">
+      <div class="ws-view-switch cal-view-switch" role="group" aria-label="Calendar view">
+        <a href="{{ url_for('monthly_calendar', org_id=org_id) }}">Month</a>
+        <a href="{{ url_for('calendar', org_id=org_id) }}">Week</a>
+        <a href="{{ url_for('day_view', org_id=org_id, date=today_iso) }}">Day</a>
+        <a href="{{ url_for('agenda', org_id=org_id) }}" class="active" aria-current="page">Agenda</a>
+      </div>
+      <a href="{{ url_for('scheduler', org_id=org_id) }}" class="ws-btn ws-btn-primary">Open scheduler</a>
+    </div>
+  </header>
+
+  <section class="ws-metrics day-metrics" aria-label="Agenda metrics">
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-violet" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
+      <div><span class="ws-metric-label">Scheduled</span><strong>{{ total_range }}</strong><small>Across the next 30 days</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-green" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg></span>
+      <div><span class="ws-metric-label">Completed</span><strong>{{ done_range }}</strong><small>Status marked done</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-cyan" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7"/></svg></span>
+      <div><span class="ws-metric-label">Completion</span><strong>{{ pct_range }}%</strong><small>Of scheduled tasks</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-amber" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+      <div><span class="ws-metric-label">Active days</span><strong>{{ days|length }}</strong><small>Days with scheduled content</small></div>
+    </article>
+  </section>
+
+  <section class="ws-panel agenda-panel" aria-label="Agenda list">
+    <div class="ws-panel-head cal-toolbar">
+      <div class="cal-toolbar-left">
+        <h2>Upcoming schedule</h2>
+        <span class="ws-result-count" id="agenda-result-count">{{ total_range }} tasks</span>
+      </div>
+      <div class="cal-toolbar-right">
+        <label class="ws-search cal-search" for="agenda-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+          <input type="search" id="agenda-search" placeholder="Search agenda" autocomplete="off" aria-label="Search agenda">
+        </label>
+        <select class="ws-select" id="agenda-platform-filter" aria-label="Filter agenda by platform">
+          <option value="">All platforms</option>
+          {% for p in platforms %}<option value="{{ p.id }}">{{ p.name }}{% if p.format %} · {{ p.format }}{% endif %}</option>{% endfor %}
+        </select>
+        <select class="ws-select" id="agenda-status-filter" aria-label="Filter agenda by status">
+          <option value="">Any status</option>
+          <option value="pending">Pending</option>
+          <option value="done">Done</option>
+          <option value="skip">Skipped</option>
+        </select>
+        <select class="ws-select" id="agenda-readiness-filter" aria-label="Filter agenda by content readiness">
+          <option value="">Any content</option>
+          <option value="drafted">Drafted</option>
+          <option value="template">Template only</option>
+        </select>
+        <button type="button" class="ws-btn ws-btn-ghost" id="agenda-clear-filters">Clear</button>
+      </div>
+    </div>
+
+    <div class="agenda-groups" id="agenda-groups">
+      {% for day in days %}
+      {% set pr = 'tier-green' if day.pct >= 100 else ('tier-cyan' if day.pct >= 70 else ('tier-amber' if day.pct >= 30 else ('tier-rose' if day.pct > 0 else 'tier-muted'))) %}
+      <section class="agenda-group" data-date="{{ day.date }}" data-total="{{ day.total }}">
+        <header class="agenda-group-head">
+          <div class="agenda-group-date">
+            <span class="agenda-group-dow">{{ day.short }}</span>
+            <strong class="agenda-group-label">{{ day.label }}</strong>
+            {% if day.is_today %}<span class="cal-today-tag">Today</span>{% endif %}
+          </div>
+          <div class="agenda-group-progress">
+            <span class="cal-ring cal-ring-sm {{ pr }}" style="--pct: {{ day.pct }}" role="img" aria-label="{{ day.pct }} percent complete"><span>{{ day.pct }}%</span></span>
+            <span class="agenda-group-counts">{{ day.done }}/{{ day.total }} done · {{ day.pending }} pending</span>
+          </div>
+        </header>
+        <ul class="agenda-task-list">
+          {% for t in day.tasks %}
+            {% set tcls = 'status-skip' if t.status == 'skip' else ('status-done' if t.status == 'done' else ('status-overdue' if day.date < today_iso else ('status-today' if day.is_today else 'status-future'))) %}
+            {% set tier_num = (t.tier or '').split(' ')[-1] %}
+            <li>
+              <button type="button" class="agenda-task-row {{ tcls }} tier-{{ tier_num }}"
+                      data-task-id="{{ t.id }}"
+                      data-platform-id="{{ t.platform_id }}"
+                      data-platform="{{ t.name }}"
+                      data-tier="{{ t.tier or '' }}"
+                      data-status="{{ t.status }}"
+                      data-has-content="{{ '1' if t.has_content else '0' }}">
+                <span class="feed-time">{{ t.best_time or '—' }}</span>
+                <span class="cal-task-mark" aria-hidden="true">{{ (t.name or '?')[0]|upper }}</span>
+                <span class="agenda-row-main">
+                  <span class="agenda-row-title">{{ t.title or t.name }}</span>
+                  <span class="agenda-row-meta">{{ t.name }}{% if t.format %} · {{ t.format }}{% endif %}{% if t.tier %} · {{ t.tier }}{% endif %}</span>
+                </span>
+                <span class="agenda-row-flags">
+                  {% if t.has_content %}<span class="ws-status level-cyan">Drafted</span>{% else %}<span class="ws-status level-muted">Template</span>{% endif %}
+                  <span class="agenda-row-status">{{ t.status }}</span>
+                </span>
+              </button>
+            </li>
+          {% endfor %}
+        </ul>
+        <div class="ws-empty-state agenda-group-empty" hidden>
+          <p>No tasks match the current filters for this day.</p>
+        </div>
+      </section>
+      {% endfor %}
+      <div class="ws-empty-state agenda-empty-all" id="agenda-empty-all" {% if days %}hidden{% endif %}>
+        <h3>Nothing scheduled</h3>
+        <p>There are no tasks in the next 30 days. Generate a schedule to fill the agenda.</p>
+        <a href="{{ url_for('scheduler', org_id=org_id) }}" class="ws-btn ws-btn-primary">Generate a schedule</a>
+      </div>
+    </div>
+  </section>
 </div>
+
+{% include "_task_drawer.html" %}
+<script type="application/json" id="agenda-config">{{ {'today': today.strftime('%Y-%m-%d')}|tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='task_drawer.js') }}"></script>
+<script src="{{ url_for('static', filename='calendar.js') }}"></script>
 {% endblock %}
