@@ -14,11 +14,23 @@ def test_calendar_page_loads():
     assert resp.status_code == 200, f"Expected 200, got {resp.status_code}"
 
 
-def test_root_redirects_to_calendar():
-    """Root should redirect to monthly calendar."""
+def test_root_redirects_to_dashboard():
+    """Root should redirect to the organization dashboard."""
     client = app_module.app.test_client()
     resp = client.get("/")
     assert resp.status_code == 302
+    assert "/dashboard" in resp.headers["Location"]
+
+
+def test_org_switch_keeps_dashboard_as_default_destination():
+    """Switching organizations should update the session used by the dashboard."""
+    client = app_module.app.test_client()
+    resp = client.post("/api/orgs/switch", json={"org_id": 2})
+    assert resp.status_code == 200
+    assert resp.get_json()["org_id"] == 2
+    root = client.get("/")
+    assert root.status_code == 302
+    assert "/org/2/dashboard" in root.headers["Location"]
 
 
 def test_api_task_get_returns_data():
@@ -251,13 +263,39 @@ def test_social_profile_update():
 
 
 def test_metrics_page_includes_breakdowns():
-    """Metrics page explains and displays completion, platform and recent activity."""
+    """Metrics page exposes operational, platform and insight sections."""
     client = app_module.app.test_client()
     resp = client.get("/org/1/metrics")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
-    for text in ("Completion Rate", "By platform", "Last 7 days", "Idea pipeline", "Next up"):
+    for text in (
+        "Content performance",
+        "Platform performance",
+        "Content pillar performance",
+        "Publishing consistency",
+        "Performance insights",
+        "Measured platform analytics are not connected",
+    ):
         assert text in body, f"Missing metrics section: {text}"
+
+
+def test_metrics_filters_and_export_respect_query():
+    """Metrics filters should render as active and CSV export should carry them."""
+    client = app_module.app.test_client()
+    resp = client.get("/org/1/metrics?range=7&platform=3")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    assert "Last 7 days" in body
+    assert "Platform: LinkedIn" in body
+
+    export = client.get("/org/1/metrics/export.csv?range=7&platform=3")
+    assert export.status_code == 200
+    assert "text/csv" in export.headers["Content-Type"]
+    assert "attachment; filename=" in export.headers["Content-Disposition"]
+    csv_body = export.get_data(as_text=True)
+    assert "Metrics export" in csv_body
+    assert "LinkedIn" in csv_body
+    assert "Reach" in csv_body
 
 
 def test_knowledge_page_includes_full_crud_tabs():
@@ -274,14 +312,21 @@ def test_knowledge_page_includes_full_crud_tabs():
 
 
 def test_dashboard_page_loads():
-    """Dashboard should render stats and today's schedule."""
+    """Dashboard should render the operational command center sections."""
     client = app_module.app.test_client()
     resp = client.get("/org/1/dashboard")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
-    assert "Today's schedule" in body
-    assert "Completion rate" in body
-    assert "Next 7 days" in body
+    for text in (
+        "Content activity",
+        "Upcoming schedule",
+        "Tasks &amp; attention",
+        "Recent activity",
+        "Latest intelligence",
+        "Recent ideas",
+        "Quick actions",
+    ):
+        assert text in body, f"Missing dashboard section: {text}"
 
 
 def test_agenda_page_loads():

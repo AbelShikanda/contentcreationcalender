@@ -41,7 +41,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ org_id: id }),
       }).then(function () {
-        location.href = "/org/" + id + "/monthly-calendar";
+        location.href = "/org/" + id + "/dashboard";
       });
     });
   }
@@ -95,7 +95,7 @@
       })
       .then(function (result) {
         if (result.ok && result.data.id) {
-          location.href = "/org/" + result.data.id + "/monthly-calendar";
+          location.href = "/org/" + result.data.id + "/dashboard";
         } else {
           if (error) error.textContent = (result.data && result.data.error) || "Could not create organization.";
         }

@@ -782,4 +782,13 @@
 
   bind();
   renderAll();
+
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('new') === '1') {
+    openIdea(null, 'new', params.get('stage') || 'idea');
+  } else if (params.get('idea')) {
+    openIdea(params.get('idea'));
+  } else if (params.get('generate') === '1') {
+    openGenerateModal();
+  }
 })();

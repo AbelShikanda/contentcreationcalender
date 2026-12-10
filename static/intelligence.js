@@ -652,4 +652,7 @@
 
   bind();
   renderAll();
+
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('match')) openDrawer(params.get('match'));
 })();

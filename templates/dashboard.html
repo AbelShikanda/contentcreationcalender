@@ -1,160 +1,423 @@
 {% extends "base.html" %}
+{% block body_class %}workspace-page dashboard-page{% endblock %}
 {% block content %}
-<div class="dash-hero">
-  <div>
-    <h1>{{ greeting }}</h1>
-    <p>{{ today.strftime('%A, %d %B %Y') }} &bull; {{ current_org.name }}</p>
-  </div>
-  <div class="hero-actions">
-    <a href="{{ url_for('scheduler', org_id=org_id) }}" class="btn" style="background:#059669;">Generate week</a>
-    <a href="{{ url_for('ideas', org_id=org_id) }}" class="btn">New idea</a>
-    <a href="{{ url_for('knowledge', org_id=org_id) }}" class="btn" style="background:#4b5563;">Knowledge</a>
-  </div>
-</div>
-
-<div class="metrics-grid">
-  <div class="metric-card">
-    <div class="metric-value">{{ today_done }}/{{ today_total }}</div>
-    <div class="metric-label">Today's tasks</div>
-    <div class="metric-note">{{ today_pct }}% complete today.</div>
-  </div>
-  <div class="metric-card">
-    <div class="metric-value">{{ overdue_tasks }}</div>
-    <div class="metric-label">Overdue</div>
-    <div class="metric-note">Pending tasks dated before today.</div>
-  </div>
-  <div class="metric-card">
-    <div class="metric-value">{{ upcoming_7 }}</div>
-    <div class="metric-label">Next 7 days</div>
-    <div class="metric-note">Scheduled tasks in the coming week.</div>
-  </div>
-  <div class="metric-card">
-    <div class="metric-value">{{ pct }}%</div>
-    <div class="metric-label">Completion rate</div>
-    <div class="metric-note">{{ done_tasks }} of {{ total_tasks }} tasks done.</div>
-  </div>
-  <div class="metric-card">
-    <div class="metric-value">{{ pending_tasks }}</div>
-    <div class="metric-label">Pending</div>
-    <div class="metric-note">Tasks waiting to be worked on.</div>
-  </div>
-  <div class="metric-card">
-    <div class="metric-value">{{ ideas_total }}</div>
-    <div class="metric-label">Ideas</div>
-    <div class="metric-note">{{ ideas_published }} published.</div>
-  </div>
-  <div class="metric-card">
-    <div class="metric-value">{{ matches_pending }}</div>
-    <div class="metric-label">Intelligence</div>
-    <div class="metric-note">Matches awaiting review.</div>
-  </div>
-</div>
-
-{% if overdue_list %}
-<div class="card" style="border-color:#7f1d1d;background:linear-gradient(180deg,rgba(127,29,29,0.18),var(--surface));">
-  <div class="card-header">
-    <h2 style="font-size:1.05rem;margin:0;color:#fca5a5;">Needs attention</h2>
-    <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" class="btn btn-sm" style="background:#7f1d1d;">Open calendar</a>
-  </div>
-  <ul class="data-list">
-    {% for t in overdue_list %}
-    <li>
-      <span class="dl-main">{{ t.name }} <span class="muted">· {{ t.task_date }}</span></span>
-      <span class="dl-meta">{{ t.best_time or '—' }}</span>
-    </li>
-    {% endfor %}
-  </ul>
-</div>
-{% endif %}
-
-<div class="split-grid">
-  <div class="card">
-    <div class="card-header">
-      <h2 style="font-size:1.05rem;margin:0;">Today's schedule</h2>
-      <a href="{{ url_for('monthly_calendar', org_id=org_id) }}" class="btn btn-sm">Open calendar</a>
-    </div>
-    {% if today_tasks %}
-    <ul class="task-feed">
-      {% for t in today_tasks %}
-      <li class="task-feed-row">
-        <span class="feed-time">{{ t.best_time or '—' }}</span>
-        <span class="feed-body">
-          <span class="feed-title">{{ t.name }}</span>
-          <span class="feed-sub">{{ (t.content or t.format or '')[:110] }}</span>
-        </span>
-        <span class="pill {{ 'green' if t.status == 'done' else ('amber' if t.status == 'pending' else '') }}">{{ t.status }}</span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <div class="empty-state">
-      <p>No tasks scheduled for today.</p>
-      <a href="{{ url_for('scheduler', org_id=org_id) }}" class="btn btn-sm">Generate a schedule</a>
-    </div>
-    {% endif %}
-  </div>
-
-  <div class="card">
-    <div class="card-header">
-      <h2 style="font-size:1.05rem;margin:0;">Next 7 days</h2>
-      <a href="{{ url_for('agenda', org_id=org_id) }}" class="btn btn-sm">Agenda</a>
-    </div>
-    <div class="upcoming-list">
-      {% for day in upcoming_days %}
-      <div class="upcoming-day">
-        <div class="upcoming-day-head">
-          <span>{{ day.label }}</span>
-          <span class="muted">{{ day.tasks|length }} task{{ '' if day.tasks|length == 1 else 's' }}</span>
-        </div>
-        {% for t in day.tasks[:3] %}
-        <div class="upcoming-task">
-          <span class="feed-time">{{ t.best_time or '—' }}</span>
-          <span class="upcoming-name">{{ t.name }}</span>
-          <span class="pill {{ 'green' if t.status == 'done' else 'amber' }}">{{ t.status }}</span>
-        </div>
-        {% endfor %}
-        {% if day.tasks|length > 3 %}
-        <div class="muted" style="font-size:0.74rem;">+{{ day.tasks|length - 3 }} more</div>
-        {% endif %}
+<div class="ws-shell dashboard-shell">
+  <section class="ws-hero dash-hero">
+    <div class="ws-hero-copy">
+      <span class="ws-eyebrow"><span class="ws-live-dot tone-green" aria-hidden="true"></span> Operations command center</span>
+      <div class="ws-title-row">
+        <h1>{{ greeting }}</h1>
+        <span class="ws-title-chip">{{ current_org.name }}</span>
       </div>
-      {% endfor %}
+      <p>Here's what's happening across your content operations, what needs attention, and what should happen next.</p>
     </div>
+    <div class="ws-hero-actions dash-hero-actions">
+      <span class="dash-period-chip">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+        {{ today.strftime('%a, %b %d') }}
+      </span>
+      <a class="ws-btn ws-btn-ghost" href="{{ url_for('intelligence', org_id=org_id) }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="3"/></svg>
+        Intelligence
+        {% if matches_pending %}<span class="dash-notice-count">{{ matches_pending }}</span>{% endif %}
+      </a>
+      <a class="ws-btn ws-btn-primary" href="{{ url_for('scheduler', org_id=org_id) }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        Quick add
+      </a>
+    </div>
+  </section>
+
+  <section class="ws-metrics dash-kpis" aria-label="Operational overview">
+    <a class="ws-metric dash-kpi" href="{{ url_for('scheduler', org_id=org_id) }}">
+      <span class="ws-metric-icon tone-violet">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5M8 17h3"/></svg>
+      </span>
+      <div>
+        <span class="ws-metric-label">Total content</span>
+        <strong>{{ total_tasks }}</strong>
+        <small>{{ scheduled_tasks }} scheduled · {{ unscheduled_tasks }} unscheduled</small>
+      </div>
+    </a>
+    <a class="ws-metric dash-kpi" href="{{ url_for('scheduler', org_id=org_id) }}">
+      <span class="ws-metric-icon tone-cyan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      </span>
+      <div>
+        <span class="ws-metric-label">Scheduled</span>
+        <strong>{{ scheduled_tasks }}</strong>
+        <small>{{ upcoming_7 }} in the next 7 days</small>
+      </div>
+    </a>
+    <a class="ws-metric dash-kpi" href="{{ url_for('metrics', org_id=org_id) }}">
+      <span class="ws-metric-icon tone-green">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>
+      </span>
+      <div>
+        <span class="ws-metric-label">Completed</span>
+        <strong>{{ done_tasks }}</strong>
+        <small>{{ pct }}% workflow completion rate</small>
+      </div>
+    </a>
+    <a class="ws-metric dash-kpi" href="{{ url_for('ideas', org_id=org_id) }}">
+      <span class="ws-metric-icon tone-amber">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2Z"/></svg>
+      </span>
+      <div>
+        <span class="ws-metric-label">Pending review</span>
+        <strong>{{ ideas_in_review }}</strong>
+        <small>{{ ideas_approved }} approved for production</small>
+      </div>
+    </a>
+    <a class="ws-metric dash-kpi" href="{{ url_for('ideas', org_id=org_id) }}">
+      <span class="ws-metric-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v4M12 17v4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M3 12h4M17 12h4"/><circle cx="12" cy="12" r="3"/></svg>
+      </span>
+      <div>
+        <span class="ws-metric-label">Active ideas</span>
+        <strong>{{ ideas_active }}</strong>
+        <small>{{ ideas_total }} captured in this organization</small>
+      </div>
+    </a>
+    <a class="ws-metric dash-kpi" href="{{ url_for('scheduler', org_id=org_id) }}">
+      <span class="ws-metric-icon tone-amber">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5"/><circle cx="12" cy="16.5" r=".8" fill="currentColor" stroke="none"/><path d="M10.3 3.8 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/></svg>
+      </span>
+      <div>
+        <span class="ws-metric-label">Outstanding tasks</span>
+        <strong>{{ pending_tasks }}</strong>
+        <small>{{ overdue_tasks }} overdue · {{ matches_pending }} signals to review</small>
+      </div>
+    </a>
+  </section>
+
+  <div class="ws-layout dash-layout">
+    <div class="ws-main dash-main">
+      <section class="ws-panel dash-panel dash-chart-panel">
+        <div class="ws-panel-head dash-panel-head">
+          <div>
+            <span class="ws-eyebrow">Operations</span>
+            <h2 class="dash-panel-title">Content activity</h2>
+            <p class="dash-panel-sub">Planned output and workflow progress around today.</p>
+          </div>
+          <div class="ws-view-switch" id="dash-chart-metric" aria-label="Activity metric">
+            <button type="button" class="active" data-chart-metric="scheduled">Scheduled</button>
+            <button type="button" data-chart-metric="completed">Completed</button>
+            <button type="button" data-chart-metric="ideas">Ideas</button>
+            <button type="button" data-chart-metric="signals">Signals</button>
+          </div>
+        </div>
+        <div class="dash-chart-toolbar">
+          <span class="dash-chart-window">{{ activity_start }} → {{ activity_end }}</span>
+          <div class="dash-chart-controls">
+            <select class="ws-select" id="dash-activity-range" aria-label="Activity date window">
+              <option value="7" {{ 'selected' if activity_range == '7' else '' }}>7-day window</option>
+              <option value="30" {{ 'selected' if activity_range == '30' else '' }}>30-day window</option>
+              <option value="90" {{ 'selected' if activity_range == '90' else '' }}>90-day window</option>
+            </select>
+            <div class="ws-view-switch" id="dash-chart-grain" aria-label="Chart aggregation">
+              <button type="button" class="active" data-chart-grain="day">Daily</button>
+              <button type="button" data-chart-grain="week">Weekly</button>
+              <button type="button" data-chart-grain="month">Monthly</button>
+            </div>
+          </div>
+        </div>
+        <div class="dash-chart-wrap">
+          <svg id="dash-activity-chart" class="dash-chart" role="img" aria-label="Content activity chart"></svg>
+          <div class="dash-chart-tooltip" id="dash-chart-tooltip" hidden></div>
+        </div>
+        <div class="dash-chart-legend" id="dash-chart-legend">
+          <span><i class="dot tone-violet"></i> Scheduled content</span>
+          <span><i class="dot tone-cyan"></i> Completed content</span>
+          <span><i class="dot tone-green"></i> Ideas created</span>
+          <span><i class="dot tone-amber"></i> Signals reviewed</span>
+          <small>Workflow activity only. Not verified platform performance.</small>
+        </div>
+      </section>
+
+      <section class="ws-panel dash-panel">
+        <div class="ws-panel-head dash-panel-head">
+          <div>
+            <span class="ws-eyebrow">Next up</span>
+            <h2 class="dash-panel-title">Upcoming schedule</h2>
+            <p class="dash-panel-sub">The next dated content items in production order.</p>
+          </div>
+          <a class="ws-btn ws-btn-ghost" href="{{ url_for('scheduler', org_id=org_id) }}">View scheduler</a>
+        </div>
+        <div class="dash-schedule-list">
+          {% for task in upcoming_tasks %}
+          <article class="dash-schedule-row{% if task.is_today %} is-today{% endif %}">
+            <span class="dash-platform-mark" aria-hidden="true">{{ task.name[:2]|upper }}</span>
+            <div class="dash-schedule-copy">
+              <div class="dash-row-top">
+                <strong>{{ task.display_title }}</strong>
+                <span class="ws-status {{ 'level-green' if task.status == 'done' else ('level-amber' if task.status == 'pending' else 'level-muted') }}">{{ task.status }}</span>
+              </div>
+              <p>{{ task.content[:110] if task.content else task.format or 'No draft content yet.' }}</p>
+              <div class="dash-row-meta">
+                <span>{{ task.name }}</span>
+                <span>{{ task.date_label }}</span>
+                <span>{{ task.best_time or 'No time set' }}</span>
+              </div>
+            </div>
+            <div class="dash-row-actions">
+              <button type="button" class="ws-icon-btn" data-task-open="{{ task.id }}" title="Open content" aria-label="Open {{ task.display_title }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+              </button>
+            </div>
+          </article>
+          {% else %}
+          <div class="dash-empty">
+            <span class="dash-empty-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+            </span>
+            <div><strong>No upcoming content</strong><p>Add a dated item in the scheduler to start the publishing cadence.</p></div>
+            <a class="ws-btn ws-btn-primary" href="{{ url_for('scheduler', org_id=org_id) }}">Open scheduler</a>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+
+      <div class="dash-two-col">
+        <section class="ws-panel dash-panel">
+          <div class="ws-panel-head dash-panel-head">
+            <div>
+              <span class="ws-eyebrow">Attention</span>
+              <h2 class="dash-panel-title">Tasks &amp; attention</h2>
+              <p class="dash-panel-sub">{{ attention_count }} actionable item{{ '' if attention_count == 1 else 's' }} found from real records.</p>
+            </div>
+          </div>
+          <div class="dash-attention-list">
+            {% for task in overdue_list %}
+            <button type="button" class="dash-attention-item is-warning" data-task-open="{{ task.id }}">
+              <span class="dash-attention-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5"/><circle cx="12" cy="16.5" r=".8" fill="currentColor" stroke="none"/><path d="M10.3 3.8 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/></svg>
+              </span>
+              <span class="dash-attention-copy">
+                <strong>{{ task.title or task.name }}</strong>
+                <small>{{ task.name }} · due {{ task.task_date }}</small>
+              </span>
+              <span class="ws-status level-medium">Overdue</span>
+            </button>
+            {% endfor %}
+            {% for idea in review_ideas %}
+            <a class="dash-attention-item" href="{{ url_for('ideas', org_id=org_id) }}?idea={{ idea.id }}">
+              <span class="dash-attention-icon tone-violet">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2Z"/></svg>
+              </span>
+              <span class="dash-attention-copy">
+                <strong>{{ idea.title }}</strong>
+                <small>{{ idea.platform_name or 'No platform' }}{% if idea.pillar %} · {{ idea.pillar }}{% endif %}</small>
+              </span>
+              <span class="ws-status level-cyan">In review</span>
+            </a>
+            {% endfor %}
+            {% for idea in approved_ideas %}
+            <a class="dash-attention-item" href="{{ url_for('ideas', org_id=org_id) }}?idea={{ idea.id }}">
+              <span class="dash-attention-icon tone-green">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>
+              </span>
+              <span class="dash-attention-copy">
+                <strong>{{ idea.title }}</strong>
+                <small>Approved{% if idea.platform_name %} · {{ idea.platform_name }}{% endif %}</small>
+              </span>
+              <span class="ws-status level-green">Ready</span>
+            </a>
+            {% endfor %}
+            {% if not overdue_list and not review_ideas and not approved_ideas %}
+            <div class="dash-clear">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>
+              <div><strong>Nothing needs attention</strong><p>Overdue content, review-stage ideas and approved handoffs are clear.</p></div>
+            </div>
+            {% endif %}
+          </div>
+        </section>
+
+        <section class="ws-panel dash-panel">
+          <div class="ws-panel-head dash-panel-head">
+            <div>
+              <span class="ws-eyebrow">History</span>
+              <h2 class="dash-panel-title">Recent activity</h2>
+              <p class="dash-panel-sub">Latest records created or updated in this organization.</p>
+            </div>
+          </div>
+          <div class="dash-activity-feed">
+            {% for item in recent_activity %}
+            {% if item.kind == 'content' %}
+            <button type="button" class="dash-activity-item" data-task-open="{{ item.task_id }}">
+            {% elif item.idea_id %}
+            <a class="dash-activity-item" href="{{ url_for('ideas', org_id=org_id) }}?idea={{ item.idea_id }}">
+            {% else %}
+            <a class="dash-activity-item" href="{{ item.href or url_for('intelligence', org_id=org_id) }}">
+            {% endif %}
+              <span class="dash-activity-dot {{ item.kind }}"></span>
+              <span class="dash-activity-copy">
+                <strong>{{ item.title }}</strong>
+                <small>{{ item.detail }}</small>
+              </span>
+              <time>{{ item.timestamp_label }}</time>
+            {% if item.kind == 'content' %}</button>{% else %}</a>{% endif %}
+            {% else %}
+            <div class="dash-clear"><div><strong>No recent activity</strong><p>New content and idea changes will appear here.</p></div></div>
+            {% endfor %}
+          </div>
+        </section>
+      </div>
+
+      <section class="ws-panel dash-panel">
+        <div class="ws-panel-head dash-panel-head">
+          <div>
+            <span class="ws-eyebrow">Intelligence</span>
+            <h2 class="dash-panel-title">Latest intelligence</h2>
+            <p class="dash-panel-sub">A compact preview of relevant market signals. Full triage lives in Intelligence.</p>
+          </div>
+          <a class="ws-btn ws-btn-ghost" href="{{ url_for('intelligence', org_id=org_id) }}">View all intelligence</a>
+        </div>
+        <div class="dash-intel-grid">
+          {% for match in matched_intel %}
+          <article class="dash-intel-card" data-intel-id="{{ match.id }}" data-intel-title="{{ match.title }}">
+            <div class="dash-intel-top">
+              <span class="ws-status {{ 'level-high' if match.relevance_level == 'high' else ('level-medium' if match.relevance_level == 'medium' else 'level-low') }}">{{ match.relevance_level|replace('_', ' ') }}</span>
+              <span class="dash-intel-score">{{ match.relevance_score|round(0)|int }}%</span>
+            </div>
+            <h3>{{ match.title }}</h3>
+            <p>{{ (match.description or match.match_reason or '')[:150] }}</p>
+            <div class="dash-intel-meta">
+              <span>{{ match.source_name or 'Source' }}</span>
+              {% if match.category %}<span>{{ match.category }}</span>{% endif %}
+              <span>{{ (match.published_at or match.discovered_at or '')[:10] }}</span>
+            </div>
+            <div class="dash-intel-actions">
+              <a class="ws-text-link" href="{{ url_for('intelligence', org_id=org_id) }}?match={{ match.id }}">Open</a>
+              <button type="button" class="ws-btn ws-btn-ghost" data-intel-save="{{ match.id }}">{{ 'Saved' if match.saved_at else 'Save' }}</button>
+              {% if match.content_idea_id %}
+              <span class="ws-status level-green">Idea linked</span>
+              {% else %}
+              <button type="button" class="ws-btn" data-intel-convert="{{ match.id }}">Convert to idea</button>
+              {% endif %}
+            </div>
+          </article>
+          {% else %}
+          <div class="dash-empty dash-intel-empty">
+            <span class="dash-empty-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="3"/></svg>
+            </span>
+            <div><strong>No active intelligence</strong><p>Relevant signals will surface here as collection runs.</p></div>
+            <a class="ws-btn" href="{{ url_for('intelligence', org_id=org_id) }}">Open intelligence</a>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="ws-panel dash-panel">
+        <div class="ws-panel-head dash-panel-head">
+          <div>
+            <span class="ws-eyebrow">Ideas</span>
+            <h2 class="dash-panel-title">Recent ideas</h2>
+            <p class="dash-panel-sub">Ideas recently created or updated. The full workflow lives in Ideas &amp; inspiration.</p>
+          </div>
+          <div class="dash-head-actions">
+            <a class="ws-btn ws-btn-ghost" href="{{ url_for('ideas', org_id=org_id) }}?new=1">New idea</a>
+            <a class="ws-btn" href="{{ url_for('ideas', org_id=org_id) }}">View all ideas</a>
+          </div>
+        </div>
+        <div class="dash-idea-list">
+          {% for idea in recent_ideas %}
+          <a class="dash-idea-row" href="{{ url_for('ideas', org_id=org_id) }}?idea={{ idea.id }}">
+            <span class="dash-idea-mark">{{ (idea.pillar or idea.title)[:2]|upper }}</span>
+            <span class="dash-idea-copy">
+              <strong>{{ idea.title }}</strong>
+              <small>{{ idea.platform_name or 'No platform' }}{% if idea.pillar %} · {{ idea.pillar }}{% endif %}</small>
+            </span>
+            <span class="ws-status {{ 'level-green' if idea.status == 'approved' else ('level-cyan' if idea.status == 'in-progress' else ('level-medium' if idea.status == 'scheduled' else 'level-muted')) }}">{{ idea.status }}</span>
+            <time>{{ (idea.updated_at or idea.created_at or '')[:10] }}</time>
+          </a>
+          {% else %}
+          <div class="dash-empty">
+            <span class="dash-empty-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2Z"/></svg>
+            </span>
+            <div><strong>No ideas yet</strong><p>Capture the first idea or generate grounded drafts.</p></div>
+            <a class="ws-btn ws-btn-primary" href="{{ url_for('ideas', org_id=org_id) }}?new=1">Add idea</a>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+    </div>
+
+    <aside class="ws-sidebar dash-sidebar">
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-eyebrow">Organization</span><h2>Overview</h2></div>
+          <span class="ws-live-dot tone-green" aria-label="Active"></span>
+        </div>
+        <div class="dash-org-card">
+          <span class="dash-org-mark">{{ current_org.name[:2]|upper }}</span>
+          <div>
+            <strong>{{ profile.company_name or current_org.name }}</strong>
+            <small>{{ profile.industry or 'Industry not set' }}</small>
+          </div>
+        </div>
+        <div class="dash-org-facts">
+          <div><span>Active campaigns</span><strong>{{ active_campaigns }}</strong></div>
+          <div><span>Content pillars</span><strong>{{ org_pillars }}</strong></div>
+          <div><span>Watch topics</span><strong>{{ watch_topics }}</strong></div>
+          <div><span>Social profiles</span><strong>{{ social_profiles }}</strong></div>
+        </div>
+        <div class="dash-production">
+          <div class="dash-production-head"><span>Production completion</span><strong>{{ pct }}%</strong></div>
+          <div class="dash-progress"><span style="width: {{ pct }}%"></span></div>
+          <small>{{ done_tasks }} completed of {{ total_tasks }} content records</small>
+        </div>
+      </section>
+
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-eyebrow">Shortcuts</span><h2>Quick actions</h2></div>
+        </div>
+        <div class="dash-quick-grid">
+          <a href="{{ url_for('scheduler', org_id=org_id) }}"><span class="dash-quick-icon tone-violet">+</span><span>Create content</span></a>
+          <a href="{{ url_for('ideas', org_id=org_id) }}?new=1"><span class="dash-quick-icon tone-amber">✦</span><span>Add idea</span></a>
+          <a href="{{ url_for('ideas', org_id=org_id) }}?generate=1"><span class="dash-quick-icon tone-cyan">↗</span><span>Generate ideas</span></a>
+          <a href="{{ url_for('scheduler', org_id=org_id) }}"><span class="dash-quick-icon">◷</span><span>Open scheduler</span></a>
+          <a href="{{ url_for('intelligence', org_id=org_id) }}"><span class="dash-quick-icon tone-amber">◇</span><span>Intelligence</span></a>
+          <a href="{{ url_for('metrics', org_id=org_id) }}"><span class="dash-quick-icon tone-green">▥</span><span>View metrics</span></a>
+        </div>
+      </section>
+
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-eyebrow">Attention</span><h2>Required</h2></div>
+          <span class="ws-chip">{{ attention_count }}</span>
+        </div>
+        <div class="dash-required-list">
+          <a href="{{ url_for('scheduler', org_id=org_id) }}"><span>Overdue content</span><strong>{{ overdue_tasks }}</strong></a>
+          <a href="{{ url_for('ideas', org_id=org_id) }}"><span>Ideas in review</span><strong>{{ ideas_in_review }}</strong></a>
+          <a href="{{ url_for('ideas', org_id=org_id) }}"><span>Approved handoffs</span><strong>{{ ideas_approved }}</strong></a>
+          <a href="{{ url_for('intelligence', org_id=org_id) }}"><span>Signals to review</span><strong>{{ matches_pending }}</strong></a>
+        </div>
+      </section>
+
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-eyebrow">Performance</span><h2>Snapshot</h2></div>
+          <a class="ws-text-link" href="{{ url_for('metrics', org_id=org_id) }}">Metrics</a>
+        </div>
+        <div class="dash-perf-grid">
+          <div><span>Completion</span><strong>{{ pct }}%</strong><small>Workflow</small></div>
+          <div><span>Generation quality</span><strong>{{ quality_avg if quality_avg is not none else '—' }}</strong><small>Draft score</small></div>
+          <div class="is-unavailable"><span>Verified reach</span><strong>—</strong><small>Not connected</small></div>
+          <div class="is-unavailable"><span>Engagement</span><strong>—</strong><small>Not connected</small></div>
+        </div>
+        <p class="dash-side-note">Reach and engagement require an authorized platform analytics source. They are not estimated here.</p>
+      </section>
+    </aside>
   </div>
 </div>
-
-<div class="split-grid">
-  <div class="card">
-    <div class="card-header">
-      <h2 style="font-size:1.05rem;margin:0;">Recent ideas</h2>
-      <a href="{{ url_for('ideas', org_id=org_id) }}" class="btn btn-sm">All ideas</a>
-    </div>
-    <ul class="data-list">
-      {% for idea in recent_ideas %}
-      <li>
-        <span class="dl-main">{{ idea.title }}{% if idea.pillar %} <span class="muted">· {{ idea.pillar }}</span>{% endif %}</span>
-        <span class="dl-meta"><span class="pill blue">{{ idea.status }}</span></span>
-      </li>
-      {% else %}
-      <li><span class="muted">No ideas captured yet.</span></li>
-      {% endfor %}
-    </ul>
-  </div>
-
-  <div class="card">
-    <div class="card-header">
-      <h2 style="font-size:1.05rem;margin:0;">Recently completed</h2>
-      <a href="{{ url_for('metrics', org_id=org_id) }}" class="btn btn-sm">Metrics</a>
-    </div>
-    <ul class="data-list">
-      {% for t in recent_done %}
-      <li>
-        <span class="dl-main">{{ t.name }} <span class="muted">· {{ t.task_date }}</span></span>
-        <span class="dl-meta"><span class="pill green">done</span></span>
-      </li>
-      {% else %}
-      <li><span class="muted">No completed tasks yet.</span></li>
-      {% endfor %}
-    </ul>
-  </div>
-</div>
+{% include "_task_drawer.html" %}
+{% endblock %}
+{% block scripts %}
+<script id="dashboard-data" type="application/json">{{ {"activity": activity_series, "activityStart": activity_start, "activityEnd": activity_end, "orgId": org_id}|tojson }}</script>
+<script src="{{ url_for('static', filename='task_drawer.js') }}"></script>
+<script src="{{ url_for('static', filename='dashboard.js') }}"></script>
 {% endblock %}

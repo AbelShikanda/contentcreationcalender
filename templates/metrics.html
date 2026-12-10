@@ -1,183 +1,607 @@
 {% extends "base.html" %}
+{% block body_class %}workspace-page metrics-page{% endblock %}
 {% block content %}
-<div class="card">
-  <div class="card-header">
-    <h1>Metrics</h1>
-    <div class="today-chip">Progress across all tracked tasks and ideas</div>
-  </div>
-
-  <div class="metrics-grid">
-    <div class="metric-card">
-      <div class="metric-value">{{ total_tasks }}</div>
-      <div class="metric-label">Total Tasks</div>
-      <div class="metric-note">All scheduled tasks in this organization, including skipped ones.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ done_tasks }}</div>
-      <div class="metric-label">Completed</div>
-      <div class="metric-note">Tasks marked done. This is the numerator of the completion rate.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ pending_tasks }}</div>
-      <div class="metric-label">Pending</div>
-      <div class="metric-note">Tasks still waiting to be worked on.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ skip_tasks }}</div>
-      <div class="metric-label">Skipped</div>
-      <div class="metric-note">Tasks intentionally skipped. They stay in the total but not in pending.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ pct }}%</div>
-      <div class="metric-label">Completion Rate</div>
-      <div class="metric-note">Completed divided by total tasks. {{ done_tasks }} of {{ total_tasks }}.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ total_ideas }}</div>
-      <div class="metric-label">Ideas Captured</div>
-      <div class="metric-note">Every idea saved in this organization, at any stage.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ published_ideas }}</div>
-      <div class="metric-label">Ideas Published</div>
-      <div class="metric-note">Ideas whose status is published.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ overdue_pending }}</div>
-      <div class="metric-label">Overdue Pending</div>
-      <div class="metric-note">Pending tasks dated before today. These need attention first.</div>
-    </div>
-  </div>
-</div>
-
-<div class="card" style="margin-top:1rem;">
-  <div class="card-header">
-    <h2 style="font-size:1.05rem;margin:0;">Today &amp; the next 7 days</h2>
-  </div>
-  <div class="metrics-grid">
-    <div class="metric-card">
-      <div class="metric-value">{{ today_tasks }}</div>
-      <div class="metric-label">Tasks Today</div>
-      <div class="metric-note">{{ today_done }} completed so far.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ upcoming_7 }}</div>
-      <div class="metric-label">Next 7 Days</div>
-      <div class="metric-note">Scheduled tasks from today through the next week.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ (today_done / today_tasks * 100) | round(0) | int if today_tasks else 0 }}%</div>
-      <div class="metric-label">Today's Progress</div>
-      <div class="metric-note">Completed tasks today divided by tasks scheduled today.</div>
-    </div>
-  </div>
-</div>
-
-<div class="split-grid" style="margin-top:1rem;">
-  <div class="card">
-    <div class="card-header">
-      <h2 style="font-size:1.05rem;margin:0;">By platform</h2>
-    </div>
-    {% for row in by_platform %}
-    <div class="bar-row">
-      <div class="bar-top">
-        <span class="bar-name">{{ row.name }}</span>
-        <span class="bar-value">{{ row.done }}/{{ row.total }} · {{ row.pct }}%</span>
+<div class="ws-shell metrics-shell">
+  <section class="ws-hero metrics-hero">
+    <div class="ws-hero-copy">
+      <span class="ws-eyebrow"><span class="ws-live-dot" aria-hidden="true"></span> Analytics workspace</span>
+      <div class="ws-title-row">
+        <h1>Metrics</h1>
+        <span class="ws-title-chip">{{ current_org.name }}</span>
       </div>
-      <div class="bar-track"><div class="bar-fill green" style="width: {{ row.pct }}%;"></div></div>
+      <p>Understand your content operations, measure growth where connected analytics support it, and identify opportunities for improvement.</p>
     </div>
-    {% else %}
-    <p class="muted">No tasks yet. Generate a schedule to see platform progress.</p>
-    {% endfor %}
-    <p class="metric-note">Each bar shows completed tasks over total tasks for that platform.</p>
+    <div class="ws-hero-actions metrics-hero-actions">
+      <span class="dash-period-chip">{{ period_label }}</span>
+      <a class="ws-btn ws-btn-ghost" href="{{ url_for('metrics_export', org_id=org_id, range=filters.range, platform=filters.platform_id, pillar=filters.pillar, campaign=filters.campaign, start=filters.start_iso, end=filters.end_iso) }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
+        Export CSV
+      </a>
+      <button type="button" class="ws-btn ws-btn-ghost" id="metrics-open-report">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4Z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+        Report preview
+      </button>
+      <a class="ws-btn ws-btn-primary" href="{{ url_for('metrics', org_id=org_id, range=filters.range, platform=filters.platform_id, pillar=filters.pillar, campaign=filters.campaign, start=filters.start_iso, end=filters.end_iso) }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+        Refresh
+      </a>
+    </div>
+  </section>
+
+  <form class="metrics-filterbar" method="get" action="{{ url_for('metrics', org_id=org_id) }}" id="metrics-filter-form">
+    <div class="metrics-filter-group">
+      <label for="metrics-range">Reporting period</label>
+      <select id="metrics-range" name="range" class="ws-select">
+        <option value="today" {{ 'selected' if filters.range == 'today' else '' }}>Today</option>
+        <option value="7" {{ 'selected' if filters.range == '7' else '' }}>Last 7 days</option>
+        <option value="30" {{ 'selected' if filters.range == '30' else '' }}>Last 30 days</option>
+        <option value="90" {{ 'selected' if filters.range == '90' else '' }}>Last 90 days</option>
+        <option value="month" {{ 'selected' if filters.range == 'month' else '' }}>This month</option>
+        <option value="last_month" {{ 'selected' if filters.range == 'last_month' else '' }}>Last month</option>
+        <option value="custom" {{ 'selected' if filters.range == 'custom' else '' }}>Custom range</option>
+      </select>
+    </div>
+    <div class="metrics-custom-range" id="metrics-custom-range" {{ '' if filters.range == 'custom' else 'hidden' }}>
+      <label for="metrics-start">From</label>
+      <input type="date" id="metrics-start" name="start" value="{{ filters.start_iso }}" class="ws-select">
+      <label for="metrics-end">To</label>
+      <input type="date" id="metrics-end" name="end" value="{{ filters.end_iso }}" class="ws-select">
+    </div>
+    <div class="metrics-filter-group">
+      <label for="metrics-platform">Platform</label>
+      <select id="metrics-platform" name="platform" class="ws-select">
+        <option value="">All platforms</option>
+        {% for platform in filter_options.platforms %}
+        <option value="{{ platform.id }}" {{ 'selected' if filters.platform_id == platform.id else '' }}>{{ platform.name }}{% if platform.format %} · {{ platform.format[:34] }}{% endif %}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="metrics-filter-group">
+      <label for="metrics-pillar">Pillar</label>
+      <select id="metrics-pillar" name="pillar" class="ws-select">
+        <option value="">All pillars</option>
+        {% for pillar in filter_options.pillars %}
+        <option value="{{ pillar }}" {{ 'selected' if filters.pillar == pillar else '' }}>{{ pillar }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="metrics-filter-group">
+      <label for="metrics-campaign">Campaign</label>
+      <select id="metrics-campaign" name="campaign" class="ws-select">
+        <option value="">All campaigns</option>
+        {% for campaign in filter_options.campaigns %}
+        <option value="{{ campaign }}" {{ 'selected' if filters.campaign == campaign else '' }}>{{ campaign }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="metrics-filter-actions">
+      <button type="submit" class="ws-btn ws-btn-primary">Apply</button>
+      <a class="ws-btn ws-btn-ghost" href="{{ url_for('metrics', org_id=org_id) }}">Reset</a>
+    </div>
+  </form>
+
+  <div class="metrics-filter-summary">
+    <div>
+      <span class="ws-eyebrow">Active view</span>
+      <strong>{{ period_label }}</strong>
+      <small>{{ 'All platforms' if not selected_platform else selected_platform.name }}{% if filters.pillar %} · {{ filters.pillar }}{% endif %}{% if filters.campaign %} · {{ filters.campaign }}{% endif %}</small>
+    </div>
+    <div class="metrics-filter-chips">
+      {% for item in active_filters %}
+      <span class="ws-chip">{{ item.label }}: {{ item.value }}</span>
+      {% else %}
+      <span class="ws-chip ws-chip-muted">No platform, pillar or campaign filter</span>
+      {% endfor %}
+    </div>
+    <span class="metrics-prev-label">Compared with {{ previous_period_label }}</span>
+    <span class="metrics-filter-note">Pillar and campaign filters apply to ideas and calendar content linked to ideas.</span>
   </div>
 
-  <div class="card">
-    <div class="card-header">
-      <h2 style="font-size:1.05rem;margin:0;">Last 7 days</h2>
-    </div>
-    {% for day in last7 %}
-    <div class="bar-row">
-      <div class="bar-top">
-        <span class="bar-name">{{ day.label }} <span class="muted">{{ day.date }}</span></span>
-        <span class="bar-value">{{ day.done }}/{{ day.total }}</span>
+  <section class="ws-metrics metrics-kpis" aria-label="Performance KPIs">
+    <a class="ws-metric metrics-kpi" href="{{ url_for('scheduler', org_id=org_id) }}">
+      <span class="ws-metric-icon tone-violet">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+      </span>
+      <div>
+        <span class="ws-metric-label">Scheduled content</span>
+        <strong>{{ current_tasks.scheduled }}</strong>
+        <small>{% if changes.scheduled is not none %}{{ '+' if changes.scheduled >= 0 else '' }}{{ changes.scheduled }}% vs previous{% else %}No previous baseline{% endif %}</small>
       </div>
-      <div class="bar-track"><div class="bar-fill" style="width: {{ day.pct }}%;"></div></div>
+      <svg class="metrics-sparkline" data-spark="scheduled" viewBox="0 0 82 24" aria-hidden="true"></svg>
+    </a>
+    <a class="ws-metric metrics-kpi" href="{{ url_for('scheduler', org_id=org_id) }}">
+      <span class="ws-metric-icon tone-cyan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>
+      </span>
+      <div>
+        <span class="ws-metric-label">Completed content</span>
+        <strong>{{ current_tasks.completed }}</strong>
+        <small>{% if changes.completed is not none %}{{ '+' if changes.completed >= 0 else '' }}{{ changes.completed }}% vs previous{% else %}Workflow completion{% endif %}</small>
+      </div>
+      <svg class="metrics-sparkline" data-spark="completed" viewBox="0 0 82 24" aria-hidden="true"></svg>
+    </a>
+    <a class="ws-metric metrics-kpi" href="{{ url_for('scheduler', org_id=org_id) }}">
+      <span class="ws-metric-icon tone-green">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>
+      </span>
+      <div>
+        <span class="ws-metric-label">Completion rate</span>
+        <strong>{{ current_tasks.completion_rate if current_tasks.completion_rate is not none else '—' }}{% if current_tasks.completion_rate is not none %}%{% endif %}</strong>
+        <small>{{ current_tasks.pending }} pending · {{ current_tasks.skipped }} skipped</small>
+      </div>
+    </a>
+    <div class="ws-metric metrics-kpi is-unavailable">
+      <span class="ws-metric-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>
+      </span>
+      <div>
+        <span class="ws-metric-label">Verified published</span>
+        <strong>—</strong>
+        <small>No verified publication source</small>
+      </div>
+      <span class="metrics-kpi-badge">Unavailable</span>
     </div>
-    {% endfor %}
-    <p class="metric-note">Daily completion for the last seven days. Empty days show 0/0.</p>
+    <div class="ws-metric metrics-kpi is-unavailable">
+      <span class="ws-metric-icon tone-amber">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 1 16 0 8 8 0 0 1-16 0Z"/><path d="M2 12h20M12 4a13 13 0 0 1 0 16M12 4a13 13 0 0 0 0 16"/></svg>
+      </span>
+      <div>
+        <span class="ws-metric-label">Total reach</span>
+        <strong>—</strong>
+        <small>Platform analytics not connected</small>
+      </div>
+      <span class="metrics-kpi-badge">Unavailable</span>
+    </div>
+    <div class="ws-metric metrics-kpi is-unavailable">
+      <span class="ws-metric-icon tone-amber">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 8.6a5 5 0 0 0-7.1 0L12 10.3l-1.7-1.7a5 5 0 0 0-7.1 7.1L12 23l8.8-7.3a5 5 0 0 0 0-7.1Z"/></svg>
+      </span>
+      <div>
+        <span class="ws-metric-label">Total engagement</span>
+        <strong>—</strong>
+        <small>Likes, comments, shares unavailable</small>
+      </div>
+      <span class="metrics-kpi-badge">Unavailable</span>
+    </div>
+  </section>
+
+  <section class="metrics-availability" role="status">
+    <span class="metrics-availability-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5"/><circle cx="12" cy="16.5" r=".8" fill="currentColor" stroke="none"/><path d="M10.3 3.8 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/></svg>
+    </span>
+    <div>
+      <strong>Measured platform analytics are not connected</strong>
+      <p>{{ external.message }} Operational scheduling and workflow metrics remain fully available and are never presented as reach or engagement.</p>
+      <div class="metrics-unavailable-chips">
+        <span>Reach</span><span>Impressions</span><span>Engagement</span><span>Engagement rate</span><span>Audience growth</span><span>Conversions</span>
+      </div>
+    </div>
+    <a class="ws-btn" href="{{ url_for('platforms', org_id=org_id) }}">Review platform connections</a>
+  </section>
+
+  <div class="ws-layout metrics-layout">
+    <div class="ws-main metrics-main">
+      <section class="ws-panel metrics-panel">
+        <div class="ws-panel-head metrics-panel-head">
+          <div>
+            <span class="ws-eyebrow">Trend</span>
+            <h2 class="metrics-panel-title">Content performance</h2>
+            <p class="metrics-panel-sub">Workflow output responds to the reporting period and filters. External measures appear only when an authorized analytics source exists.</p>
+          </div>
+          <div class="ws-view-switch" id="metrics-chart-metric" aria-label="Content performance metric">
+            <button type="button" class="active" data-metric="completed">Completed</button>
+            <button type="button" data-metric="reach">Reach</button>
+            <button type="button" data-metric="impressions">Impressions</button>
+            <button type="button" data-metric="engagement">Engagement</button>
+            <button type="button" data-metric="engagement_rate">Engagement rate</button>
+          </div>
+        </div>
+        <div class="metrics-chart-toolbar">
+          <span class="metrics-chart-window">{{ period_label }}</span>
+          <div class="ws-view-switch" id="metrics-chart-grain" aria-label="Chart aggregation">
+            <button type="button" class="active" data-grain="day">Daily</button>
+            <button type="button" data-grain="week">Weekly</button>
+            <button type="button" data-grain="month">Monthly</button>
+          </div>
+        </div>
+        <div class="metrics-chart-wrap" id="metrics-chart-wrap">
+          <svg id="metrics-performance-chart" class="metrics-chart" role="img" aria-label="Content performance chart"></svg>
+          <div class="metrics-chart-tooltip" id="metrics-chart-tooltip" hidden></div>
+          <div class="metrics-chart-unavailable" id="metrics-chart-unavailable" hidden>
+            <span class="metrics-chart-unavailable-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>
+            </span>
+            <strong>This measurement is not available</strong>
+            <p>No authorized platform analytics source is connected. Reach, impressions and engagement are not estimated or inferred from completed tasks.</p>
+            <a class="ws-btn" href="{{ url_for('platforms', org_id=org_id) }}">Open platforms</a>
+          </div>
+        </div>
+        <div class="metrics-chart-legend" id="metrics-chart-legend">
+          <span><i class="dot tone-violet"></i> <span data-legend-label>Completed content</span></span>
+          <small data-legend-note>Completed is a workflow state. It does not verify that a platform publication succeeded.</small>
+        </div>
+      </section>
+
+      <section class="ws-panel metrics-panel">
+        <div class="ws-panel-head metrics-panel-head">
+          <div>
+            <span class="ws-eyebrow">Platforms</span>
+            <h2 class="metrics-panel-title">Platform performance</h2>
+            <p class="metrics-panel-sub">Operational volume by configured platform. External performance remains unavailable until analytics is connected.</p>
+          </div>
+          <a class="ws-btn ws-btn-ghost" href="{{ url_for('platforms', org_id=org_id) }}">Manage platforms</a>
+        </div>
+        <div class="metrics-platform-grid">
+          {% for platform in platforms %}
+          <article class="metrics-platform-card">
+            <div class="metrics-platform-top">
+              <span class="metrics-platform-avatar">{{ platform.name[:2]|upper }}</span>
+              <div>
+                <h3>{{ platform.name }}</h3>
+                <small>{{ platform.format_count }} format{{ '' if platform.format_count == 1 else 's' }} configured</small>
+              </div>
+              <span class="ws-status {{ 'level-green' if platform.connection in ('verified', 'inspectable') else 'level-muted' }}">{{ platform.connection|replace('_', ' ') }}</span>
+            </div>
+            <div class="metrics-platform-stats">
+              <div><span>Scheduled</span><strong>{{ platform.scheduled }}</strong></div>
+              <div><span>Completed</span><strong>{{ platform.completed }}</strong></div>
+              <div><span>Pending</span><strong>{{ platform.pending }}</strong></div>
+              <div><span>Completion</span><strong>{{ platform.completion_rate if platform.completion_rate is not none else '—' }}{% if platform.completion_rate is not none %}%{% endif %}</strong></div>
+            </div>
+            <div class="metrics-platform-external">
+              <span>Reach <strong>—</strong></span>
+              <span>Impressions <strong>—</strong></span>
+              <span>Engagement <strong>—</strong></span>
+            </div>
+            <div class="metrics-bar"><span style="width: {{ platform.completion_rate or 0 }}%"></span></div>
+            <div class="metrics-platform-foot">
+              <span>{{ platform.formats|join(' · ') }}</span>
+              <a class="ws-text-link" href="{{ url_for('metrics', org_id=org_id, range=filters.range, start=filters.start_iso, end=filters.end_iso, platform=platform.id, pillar=filters.pillar, campaign=filters.campaign) }}">Filter platform</a>
+            </div>
+          </article>
+          {% else %}
+          <div class="metrics-empty">
+            <strong>No scheduled content in this view</strong>
+            <p>Adjust filters or add content in the scheduler to populate platform analytics.</p>
+            <a class="ws-btn" href="{{ url_for('scheduler', org_id=org_id) }}">Open scheduler</a>
+          </div>
+          {% endfor %}
+        </div>
+        {% if platforms %}
+        <div class="metrics-platform-compare">
+          <div class="metrics-platform-compare-head">
+            <div><span class="ws-eyebrow">Comparison</span><strong>Scheduled volume by platform</strong></div>
+            <small>Operational records only</small>
+          </div>
+          {% for platform in platforms[:8] %}
+          <div class="metrics-platform-compare-row">
+            <span>{{ platform.name }}</span>
+            <div><i style="width: {{ platform.share }}%"></i></div>
+            <strong>{{ platform.scheduled }}</strong>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </section>
+
+      <section class="ws-panel metrics-panel">
+        <div class="ws-panel-head metrics-panel-head">
+          <div>
+            <span class="ws-eyebrow">Formats</span>
+            <h2 class="metrics-panel-title">Content format performance</h2>
+            <p class="metrics-panel-sub">Volume and workflow completion by configured format. External engagement requires connected analytics.</p>
+          </div>
+        </div>
+        <div class="metrics-format-list">
+          {% for format in formats %}
+          <div class="metrics-format-row">
+            <div class="metrics-format-head">
+              <strong>{{ format.name }}</strong>
+              <span>{{ format.scheduled }} scheduled · {{ format.completed }} completed · {{ format.completion_rate if format.completion_rate is not none else 0 }}%</span>
+            </div>
+            <div class="metrics-comparison-bar">
+              <span class="is-total" style="width: 100%"></span>
+              <span class="is-complete" style="width: {{ format.completion_rate or 0 }}%"></span>
+            </div>
+            <div class="metrics-format-meta">
+              <span>Reach <strong>—</strong></span>
+              <span>Engagement <strong>—</strong></span>
+              <span>Engagement rate <strong>—</strong></span>
+            </div>
+          </div>
+          {% else %}
+          <div class="metrics-empty metrics-empty-inline"><strong>No format data</strong><p>No dated content matches the active filters.</p></div>
+          {% endfor %}
+        </div>
+      </section>
+
+      <div class="metrics-two-col">
+        <section class="ws-panel metrics-panel">
+          <div class="ws-panel-head metrics-panel-head">
+            <div>
+              <span class="ws-eyebrow">Strategy</span>
+              <h2 class="metrics-panel-title">Content pillar performance</h2>
+              <p class="metrics-panel-sub">Pillars only appear when ideas or linked content carry that pillar.</p>
+            </div>
+          </div>
+          <div class="metrics-pillar-list">
+            {% for pillar in pillars %}
+            <div class="metrics-pillar-row">
+              <div class="metrics-pillar-copy">
+                <strong>{{ pillar.name }}</strong>
+                <small>{{ pillar.ideas }} idea{{ '' if pillar.ideas == 1 else 's' }} · {{ pillar.in_review }} in review · {{ pillar.approved }} approved</small>
+              </div>
+              <div class="metrics-pillar-nums">
+                <span><strong>{{ pillar.scheduled }}</strong><small>scheduled</small></span>
+                <span><strong>{{ pillar.completed }}</strong><small>completed</small></span>
+                <span><strong>{{ pillar.completion_rate if pillar.completion_rate is not none else '—' }}{% if pillar.completion_rate is not none %}%{% endif %}</strong><small>rate</small></span>
+              </div>
+            </div>
+            {% else %}
+            <div class="metrics-empty metrics-empty-inline">
+              <strong>No pillar-linked content</strong>
+              <p>Tag ideas with content pillars to compare strategy areas.</p>
+              <a class="ws-btn" href="{{ url_for('ideas', org_id=org_id) }}">Open ideas</a>
+            </div>
+            {% endfor %}
+          </div>
+          <p class="metrics-footnote">Reach, engagement and trend per pillar are unavailable because no external analytics source is connected.</p>
+        </section>
+
+        <section class="ws-panel metrics-panel">
+          <div class="ws-panel-head metrics-panel-head">
+            <div>
+              <span class="ws-eyebrow">Cadence</span>
+              <h2 class="metrics-panel-title">Publishing consistency</h2>
+              <p class="metrics-panel-sub">Scheduled volume by day. Scheduled, completed and verified published remain distinct states.</p>
+            </div>
+          </div>
+          <div class="metrics-consistency-stats">
+            <div><span>Scheduled</span><strong>{{ current_tasks.scheduled }}</strong></div>
+            <div><span>Completed</span><strong>{{ current_tasks.completed }}</strong></div>
+            <div><span>Active days</span><strong>{{ current_tasks.active_days }}</strong></div>
+            <div><span>Avg/day</span><strong>{{ ((current_tasks.scheduled / current_tasks.active_days)|round(1)) if current_tasks.active_days else '—' }}</strong></div>
+          </div>
+          <div class="metrics-heatmap-head"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+          <div class="metrics-heatmap" aria-label="Publishing consistency heatmap">
+            {% for cell in heatmap_cells %}
+              {% if cell %}
+              <span class="metrics-heat-cell level-{{ cell.level }}" title="{{ cell.date }} · {{ cell.scheduled }} scheduled · {{ cell.completed }} completed"><small>{{ cell.date[5:] }}</small></span>
+              {% else %}
+              <span class="metrics-heat-cell is-empty" aria-hidden="true"></span>
+              {% endif %}
+            {% endfor %}
+          </div>
+          <div class="metrics-heat-legend"><span>Less</span><i class="level-0"></i><i class="level-1"></i><i class="level-2"></i><i class="level-3"></i><i class="level-4"></i><span>More</span><small>Missed targets and verified publishing are unavailable.</small></div>
+        </section>
+      </div>
+
+      <section class="ws-panel metrics-panel">
+        <div class="ws-panel-head metrics-panel-head">
+          <div>
+            <span class="ws-eyebrow">Content</span>
+            <h2 class="metrics-panel-title">Top performing content</h2>
+            <p class="metrics-panel-sub">External performance data is not connected. Recent completed content is shown with workflow quality where available.</p>
+          </div>
+          <select class="ws-select" id="metrics-top-sort" aria-label="Sort content">
+            <option value="recent">Most recent</option>
+            <option value="quality">Highest workflow quality</option>
+            <option value="reach" disabled>Highest reach (unavailable)</option>
+            <option value="engagement" disabled>Highest engagement (unavailable)</option>
+            <option value="engagement_rate" disabled>Highest engagement rate (unavailable)</option>
+            <option value="impressions" disabled>Most impressions (unavailable)</option>
+          </select>
+        </div>
+        <div class="metrics-table-wrap">
+          <table class="metrics-table" id="metrics-top-table">
+            <thead>
+              <tr><th>Content</th><th>Platform</th><th>Date</th><th>Status</th><th>Quality</th><th>Reach</th><th>Impressions</th><th>Engagement</th><th></th></tr>
+            </thead>
+            <tbody>
+              {% for item in top_content %}
+              <tr data-date="{{ item.task_date }}" data-quality="{{ item.quality_score or 0 }}" data-task-open="{{ item.id }}">
+                <td><strong>{{ item.title }}</strong><span>Recent workflow content</span></td>
+                <td>{{ item.platform }}</td>
+                <td>{{ item.task_date }}</td>
+                <td><span class="ws-status {{ 'level-green' if item.status == 'done' else 'level-muted' }}">{{ item.status }}</span></td>
+                <td>{{ item.quality_score if item.quality_score is not none else '—' }}</td>
+                <td class="is-unavailable">—</td>
+                <td class="is-unavailable">—</td>
+                <td class="is-unavailable">—</td>
+                <td><button type="button" class="ws-icon-btn" data-open-task="{{ item.id }}" aria-label="Open {{ item.title }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></td>
+              </tr>
+              {% else %}
+              <tr><td colspan="9"><div class="metrics-empty metrics-empty-inline"><strong>No content in this view</strong><p>Change filters or create content to populate this table.</p></div></td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="metrics-two-col">
+        <section class="ws-panel metrics-panel">
+          <div class="ws-panel-head metrics-panel-head">
+            <div>
+              <span class="ws-eyebrow">Audience</span>
+              <h2 class="metrics-panel-title">Audience &amp; engagement</h2>
+              <p class="metrics-panel-sub">Audience growth and demographics require authorized platform analytics.</p>
+            </div>
+          </div>
+          <div class="metrics-unavailable-panel">
+            <span class="metrics-chart-unavailable-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/></svg>
+            </span>
+            <strong>Audience data is not available</strong>
+            <p>No authorized demographics, geography, active hours or follower growth source is connected. These values are intentionally not estimated.</p>
+            <div class="metrics-source-list">
+              {% for source in external.sources %}
+              <span><strong>{{ source.platform }}</strong><small>{{ source.status }}</small></span>
+              {% else %}
+              <span><strong>No social profiles</strong><small>Add one in Knowledge</small></span>
+              {% endfor %}
+            </div>
+          </div>
+        </section>
+
+        <section class="ws-panel metrics-panel">
+          <div class="ws-panel-head metrics-panel-head">
+            <div>
+              <span class="ws-eyebrow">Campaigns</span>
+              <h2 class="metrics-panel-title">Campaign performance</h2>
+              <p class="metrics-panel-sub">Content linked to campaigns through ideas or company context.</p>
+            </div>
+          </div>
+          <div class="metrics-campaign-list">
+            {% for campaign in campaigns %}
+            <div class="metrics-campaign-row">
+              <div>
+                <strong>{{ campaign.name }}</strong>
+                <small>{{ campaign.start_date or 'No start date' }} → {{ campaign.end_date or 'No end date' }} · {{ campaign.status }}</small>
+              </div>
+              <div class="metrics-campaign-stats">
+                <span><strong>{{ campaign.ideas }}</strong><small>ideas</small></span>
+                <span><strong>{{ campaign.scheduled }}</strong><small>scheduled</small></span>
+                <span><strong>{{ campaign.completed }}</strong><small>completed</small></span>
+              </div>
+              <div class="metrics-campaign-external"><span>Reach —</span><span>Engagement —</span><span>Conversions —</span></div>
+            </div>
+            {% else %}
+            <div class="metrics-empty metrics-empty-inline"><strong>No campaigns in this view</strong><p>Add campaign context or link ideas to campaigns.</p><a class="ws-btn" href="{{ url_for('knowledge', org_id=org_id) }}">Open knowledge</a></div>
+            {% endfor %}
+          </div>
+        </section>
+      </div>
+
+      <section class="ws-panel metrics-panel">
+        <div class="ws-panel-head metrics-panel-head">
+          <div>
+            <span class="ws-eyebrow">Grounded analysis</span>
+            <h2 class="metrics-panel-title">Performance insights</h2>
+            <p class="metrics-panel-sub">Interpretations of real workflow data. These are not external performance facts or proven causes.</p>
+          </div>
+        </div>
+        <div class="metrics-insight-grid">
+          {% for insight in insights %}
+          <article class="metrics-insight-card tone-{{ insight.tone }}">
+            <span class="metrics-insight-badge">Interpretation</span>
+            <h3>{{ insight.title }}</h3>
+            <p>{{ insight.explanation }}</p>
+            <div class="metrics-insight-support">{{ insight.supporting }}</div>
+            <a class="ws-text-link" href="{{ insight.href }}">{{ insight.action }} →</a>
+          </article>
+          {% endfor %}
+        </div>
+        <p class="metrics-footnote">Insights are generated deterministically from the records in this organization and reporting period. They do not claim causal impact.</p>
+      </section>
+    </div>
+
+    <aside class="ws-sidebar metrics-sidebar">
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-eyebrow">Summary</span><h2>Performance</h2></div>
+          <span class="ws-chip">{{ filters.label }}</span>
+        </div>
+        <div class="metrics-side-period">{{ period_label }}</div>
+        <div class="dash-org-facts">
+          <div><span>Scheduled</span><strong>{{ current_tasks.scheduled }}</strong></div>
+          <div><span>Completed</span><strong>{{ current_tasks.completed }}</strong></div>
+          <div><span>Completion</span><strong>{{ current_tasks.completion_rate if current_tasks.completion_rate is not none else '—' }}{% if current_tasks.completion_rate is not none %}%{% endif %}</strong></div>
+          <div><span>Ideas</span><strong>{{ current_ideas.total }}</strong></div>
+        </div>
+        <div class="metrics-side-divider"></div>
+        <span class="ws-eyebrow">Best operational platform</span>
+        {% if top_platform %}
+        <div class="metrics-best-platform">
+          <span class="metrics-platform-avatar">{{ top_platform.name[:2]|upper }}</span>
+          <div><strong>{{ top_platform.name }}</strong><small>{{ top_platform.scheduled }} scheduled · {{ top_platform.completed }} completed</small></div>
+        </div>
+        {% else %}
+        <p class="ws-empty-copy">No platform activity in this view.</p>
+        {% endif %}
+      </section>
+
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-eyebrow">Reporting</span><h2>Active view</h2></div>
+        </div>
+        <div class="metrics-side-filters">
+          <div><span>Reporting period</span><strong>{{ filters.label }}</strong></div>
+          <div><span>Platform</span><strong>{{ selected_platform.name if selected_platform else 'All platforms' }}</strong></div>
+          <div><span>Pillar</span><strong>{{ filters.pillar or 'All pillars' }}</strong></div>
+          <div><span>Campaign</span><strong>{{ filters.campaign or 'All campaigns' }}</strong></div>
+        </div>
+        <div class="metrics-report-actions">
+          <a class="ws-btn ws-btn-ghost" href="{{ url_for('metrics_export', org_id=org_id, range=filters.range, platform=filters.platform_id, pillar=filters.pillar, campaign=filters.campaign, start=filters.start_iso, end=filters.end_iso) }}">Export CSV</a>
+          <button type="button" class="ws-btn" id="metrics-print-side">Print / PDF</button>
+        </div>
+      </section>
+
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-eyebrow">Observations</span><h2>Key notes</h2></div>
+        </div>
+        <div class="metrics-side-notes">
+          {% for insight in insights[:3] %}
+          <a href="{{ insight.href }}"><span class="dash-activity-dot {{ insight.tone }}"></span><span><strong>{{ insight.title }}</strong><small>{{ insight.supporting }}</small></span></a>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-eyebrow">Data</span><h2>Availability</h2></div>
+        </div>
+        <div class="metrics-data-state">
+          <span class="ws-status level-green">Workflow measured</span>
+          <span class="ws-status level-muted">External unavailable</span>
+        </div>
+        <p class="dash-side-note">Scheduled and completed are internal workflow records. Reach, impressions, engagement, audience growth and conversions require connected platform analytics.</p>
+        <a class="ws-text-link" href="{{ url_for('platforms', org_id=org_id) }}">Review platform integrations →</a>
+      </section>
+    </aside>
   </div>
 </div>
 
-<div class="split-grid" style="margin-top:1rem;">
-  <div class="card">
-    <div class="card-header">
-      <h2 style="font-size:1.05rem;margin:0;">Task status mix</h2>
+<div id="metrics-report-modal" class="ws-modal" role="dialog" aria-modal="true" aria-labelledby="metrics-report-title">
+  <div class="ws-modal-backdrop" data-report-close></div>
+  <div class="ws-modal-panel ws-modal-wide">
+    <div class="ws-drawer-head">
+      <div>
+        <span class="ws-eyebrow">Report preview</span>
+        <h2 id="metrics-report-title">{{ current_org.name }} · {{ period_label }}</h2>
+      </div>
+      <button type="button" class="ws-icon-btn" data-report-close aria-label="Close report preview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
     </div>
-    <ul class="data-list">
-      {% for row in by_status %}
-      <li>
-        <span class="dl-main"><span class="pill {{ 'green' if row.status == 'done' else ('amber' if row.status == 'pending' else '') }}">{{ row.status }}</span></span>
-        <span class="dl-meta">{{ row.total }} task{{ '' if row.total == 1 else 's' }}</span>
-      </li>
-      {% else %}
-      <li><span class="muted">No tasks yet.</span></li>
-      {% endfor %}
-    </ul>
-    <p class="metric-note">Counts split by task status. Pending + done + skipped equals total tasks.</p>
-  </div>
-
-  <div class="card">
-    <div class="card-header">
-      <h2 style="font-size:1.05rem;margin:0;">Idea pipeline</h2>
+    <div class="ws-modal-body metrics-report-body">
+      <div class="metrics-report-meta" id="metrics-report-meta"></div>
+      <div class="metrics-report-summary" id="metrics-report-summary"></div>
+      <h3>Platform summary</h3>
+      <div class="metrics-report-table" id="metrics-report-platforms"></div>
+      <h3>Pillar summary</h3>
+      <div class="metrics-report-table" id="metrics-report-pillars"></div>
+      <h3>Key insights</h3>
+      <div class="metrics-report-insights" id="metrics-report-insights"></div>
+      <div class="metrics-report-note">
+        <strong>Data note</strong>
+        <p>Workflow metrics are derived from content records in this organization. External performance values are unavailable because no authorized analytics source is connected.</p>
+      </div>
     </div>
-    <ul class="data-list">
-      {% for row in ideas_by_status %}
-      <li>
-        <span class="dl-main"><span class="pill blue">{{ row.status }}</span></span>
-        <span class="dl-meta">{{ row.total }} idea{{ '' if row.total == 1 else 's' }}</span>
-      </li>
-      {% else %}
-      <li><span class="muted">No ideas captured yet.</span></li>
-      {% endfor %}
-    </ul>
-    <p class="metric-note">Ideas grouped by workflow status, from captured to published.</p>
-  </div>
-</div>
-
-<div class="split-grid" style="margin-top:1rem;">
-  <div class="card">
-    <div class="card-header">
-      <h2 style="font-size:1.05rem;margin:0;">Next up</h2>
+    <div class="ws-modal-foot">
+      <button type="button" class="ws-btn ws-btn-ghost" data-report-close>Close</button>
+      <div class="ws-drawer-secondary">
+        <button type="button" class="ws-btn" id="metrics-print-report">Print / PDF</button>
+        <a class="ws-btn ws-btn-primary" href="{{ url_for('metrics_export', org_id=org_id, range=filters.range, platform=filters.platform_id, pillar=filters.pillar, campaign=filters.campaign, start=filters.start_iso, end=filters.end_iso) }}">Export CSV</a>
+      </div>
     </div>
-    <ul class="data-list">
-      {% for t in upcoming_tasks %}
-      <li>
-        <span class="dl-main">{{ t.platform }} <span class="muted">· {{ t.task_date }}</span></span>
-        <span class="dl-meta">{{ t.best_time or '—' }} · {{ t.status }}</span>
-      </li>
-      {% else %}
-      <li><span class="muted">Nothing scheduled. Generate a week from the Scheduler.</span></li>
-      {% endfor %}
-    </ul>
-    <p class="metric-note">The next eight tasks that are not marked done.</p>
-  </div>
-
-  <div class="card">
-    <div class="card-header">
-      <h2 style="font-size:1.05rem;margin:0;">Recently completed</h2>
-    </div>
-    <ul class="data-list">
-      {% for t in recent_done %}
-      <li>
-        <span class="dl-main">{{ t.platform }} <span class="muted">· {{ t.task_date }}</span></span>
-        <span class="dl-meta"><span class="pill green">done</span></span>
-      </li>
-      {% else %}
-      <li><span class="muted">No completed tasks yet.</span></li>
-      {% endfor %}
-    </ul>
-    <p class="metric-note">The eight most recent completed tasks.</p>
   </div>
 </div>
+
+{% include "_task_drawer.html" %}
+{% endblock %}
+{% block scripts %}
+<script id="metrics-data" type="application/json">{{ {"series": series, "reportSummary": report_summary, "platforms": platforms, "pillars": pillars, "insights": insights, "periodLabel": period_label, "filters": active_filters, "external": external, "topPlatform": top_platform, "orgId": org_id}|tojson }}</script>
+<script src="{{ url_for('static', filename='task_drawer.js') }}"></script>
+<script src="{{ url_for('static', filename='metrics.js') }}"></script>
 {% endblock %}

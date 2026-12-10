@@ -1,3 +1,5 @@
+import csv
+import io
 import os
 import sqlite3
 import json
@@ -9,7 +11,7 @@ import secrets
 import socket
 from calendar import month_name, monthcalendar
 from datetime import date, datetime, timedelta
-from flask import Flask, render_template, request, jsonify, redirect, url_for, g, session
+from flask import Flask, Response, render_template, request, jsonify, redirect, url_for, g, session
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
@@ -853,6 +855,177 @@ def index():
     return redirect(url_for("dashboard", org_id=org_id))
 
 
+def _pretty_timestamp(value):
+    if not value:
+        return ""
+    text = str(value).strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00").replace(" ", "T"))
+        return parsed.strftime("%b %d, %H:%M")
+    except (TypeError, ValueError):
+        return text[:16]
+
+
+def _date_series(start_d, end_d):
+    days = []
+    current = start_d
+    while current <= end_d:
+        days.append(current)
+        current += timedelta(days=1)
+    return days
+
+
+def _content_format_label(raw_format):
+    value = (raw_format or "").lower()
+    if "reel" in value:
+        return "Reels"
+    if "story" in value or "stories" in value:
+        return "Stories"
+    if "carousel" in value:
+        return "Carousels"
+    if "video" in value or "short" in value:
+        return "Videos"
+    if "article" in value or "tutorial" in value or "narrative" in value or "deep-dive" in value:
+        return "Articles"
+    if "image" in value or "infographic" in value or "pin" in value:
+        return "Images"
+    if "post" in value or "reply" in value or "comment" in value or "thread" in value or "text" in value:
+        return "Text posts"
+    return "Other"
+
+
+def _metrics_filters():
+    today = date.today()
+    range_key = (request.args.get("range") or "30").strip()
+    allowed = {"today", "7", "30", "90", "month", "last_month", "custom"}
+    if range_key not in allowed:
+        range_key = "30"
+
+    if range_key == "today":
+        start_d = end_d = today
+    elif range_key == "7":
+        start_d, end_d = today - timedelta(days=6), today
+    elif range_key == "90":
+        start_d, end_d = today - timedelta(days=89), today
+    elif range_key == "month":
+        start_d, end_d = today.replace(day=1), today
+    elif range_key == "last_month":
+        first_this_month = today.replace(day=1)
+        end_last_month = first_this_month - timedelta(days=1)
+        start_d, end_d = end_last_month.replace(day=1), end_last_month
+    elif range_key == "custom":
+        try:
+            start_d = parse_iso_date(request.args.get("start") or today.isoformat(), "start")
+            end_d = parse_iso_date(request.args.get("end") or today.isoformat(), "end")
+        except ValueError:
+            start_d, end_d = today - timedelta(days=29), today
+    else:
+        start_d, end_d = today - timedelta(days=29), today
+
+    if start_d > end_d:
+        start_d, end_d = end_d, start_d
+    if (end_d - start_d).days > 366:
+        start_d = end_d - timedelta(days=366)
+
+    platform_id = request.args.get("platform", type=int)
+    pillar = (request.args.get("pillar") or "").strip()
+    campaign = (request.args.get("campaign") or "").strip()
+    labels = {
+        "today": "Today",
+        "7": "Last 7 days",
+        "30": "Last 30 days",
+        "90": "Last 90 days",
+        "month": "This month",
+        "last_month": "Last month",
+        "custom": "Custom range",
+    }
+    return {
+        "range": range_key,
+        "start": start_d,
+        "end": end_d,
+        "start_iso": start_d.isoformat(),
+        "end_iso": end_d.isoformat(),
+        "label": labels.get(range_key, "Last 30 days"),
+        "platform_id": platform_id,
+        "pillar": pillar,
+        "campaign": campaign,
+    }
+
+
+def _task_filter_clause(filters, start_iso=None, end_iso=None, alias="dt", idea_alias="ci", platform_alias="p"):
+    clauses = [
+        f"{alias}.org_id = ?",
+        f"{alias}.deleted = 0",
+        f"{alias}.task_date IS NOT NULL",
+        f"{alias}.task_date BETWEEN ? AND ?",
+    ]
+    params = [
+        None,
+        start_iso or filters["start_iso"],
+        end_iso or filters["end_iso"],
+    ]
+    if filters.get("platform_id"):
+        clauses.append(f"{alias}.platform_id = ?")
+        params.append(filters["platform_id"])
+    if filters.get("pillar"):
+        clauses.append(f"COALESCE({idea_alias}.pillar, '') = ?")
+        params.append(filters["pillar"])
+    if filters.get("campaign"):
+        clauses.append(f"COALESCE({idea_alias}.campaign, '') = ?")
+        params.append(filters["campaign"])
+    return " AND ".join(clauses), params
+
+
+def _task_stats(db, org_id, filters, start_iso, end_iso):
+    where, params = _task_filter_clause(filters, start_iso, end_iso)
+    params[0] = org_id
+    row = db.execute(
+        f"""
+        SELECT COUNT(*) AS scheduled,
+               COALESCE(SUM(CASE WHEN dt.status = 'done' THEN 1 ELSE 0 END), 0) AS completed,
+               COALESCE(SUM(CASE WHEN dt.status = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
+               COALESCE(SUM(CASE WHEN dt.status = 'skip' THEN 1 ELSE 0 END), 0) AS skipped,
+               COUNT(DISTINCT dt.task_date) AS active_days
+        FROM daily_tasks dt
+        JOIN platforms p ON p.id = dt.platform_id
+        LEFT JOIN content_ideas ci ON ci.id = dt.idea_id
+        WHERE {where}
+        """,
+        params,
+    ).fetchone()
+    stats = dict(row) if row else {}
+    scheduled = int(stats.get("scheduled") or 0)
+    completed = int(stats.get("completed") or 0)
+    stats.update({
+        "scheduled": scheduled,
+        "completed": completed,
+        "pending": int(stats.get("pending") or 0),
+        "skipped": int(stats.get("skipped") or 0),
+        "active_days": int(stats.get("active_days") or 0),
+        "completion_rate": round((completed / scheduled) * 100, 1) if scheduled else None,
+    })
+    return stats
+
+
+def _idea_filter_clause(filters, start_iso, end_iso):
+    clauses = [
+        "ci.org_id = ?",
+        "date(ci.created_at) BETWEEN date(?) AND date(?)",
+    ]
+    params = [None, start_iso, end_iso]
+    if filters.get("platform_id"):
+        clauses.append("ci.platform_id = ?")
+        params.append(filters["platform_id"])
+    if filters.get("pillar"):
+        clauses.append("COALESCE(ci.pillar, '') = ?")
+        params.append(filters["pillar"])
+    if filters.get("campaign"):
+        clauses.append("COALESCE(ci.campaign, '') = ?")
+        params.append(filters["campaign"])
+    return " AND ".join(clauses), params
+
+
+
 @app.route("/org/<int:org_id>/dashboard")
 def dashboard(org_id):
     db = get_db()
@@ -872,6 +1045,20 @@ def dashboard(org_id):
 
     total_tasks = count(
         "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND deleted = 0", (org_id,)
+    )
+    scheduled_tasks = count(
+        """
+        SELECT COUNT(*) AS c FROM daily_tasks
+        WHERE org_id = ? AND deleted = 0 AND task_date IS NOT NULL
+        """,
+        (org_id,),
+    )
+    unscheduled_tasks = count(
+        """
+        SELECT COUNT(*) AS c FROM daily_tasks
+        WHERE org_id = ? AND deleted = 0 AND task_date IS NULL
+        """,
+        (org_id,),
     )
     done_tasks = count(
         "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND deleted = 0 AND status = 'done'",
@@ -907,19 +1094,38 @@ def dashboard(org_id):
         (org_id, today_iso, week_end),
     )
     ideas_total = count("SELECT COUNT(*) AS c FROM content_ideas WHERE org_id = ?", (org_id,))
+    ideas_active = count(
+        """
+        SELECT COUNT(*) AS c FROM content_ideas
+        WHERE org_id = ? AND status NOT IN ('archived', 'published')
+        """,
+        (org_id,),
+    )
+    ideas_in_review = count(
+        "SELECT COUNT(*) AS c FROM content_ideas WHERE org_id = ? AND status = 'in-progress'",
+        (org_id,),
+    )
+    ideas_approved = count(
+        "SELECT COUNT(*) AS c FROM content_ideas WHERE org_id = ? AND status = 'approved'",
+        (org_id,),
+    )
     ideas_published = count(
         "SELECT COUNT(*) AS c FROM content_ideas WHERE org_id = ? AND status = 'published'",
         (org_id,),
     )
     matches_pending = count(
-        "SELECT COUNT(*) AS c FROM organization_activity_matches WHERE org_id = ? AND review_status = 'pending'",
+        """
+        SELECT COUNT(*) AS c FROM organization_activity_matches
+        WHERE org_id = ? AND review_status = 'pending' AND COALESCE(dismissed_at, '') = ''
+        """,
         (org_id,),
     )
-    pct = int((done_tasks / total_tasks) * 100) if total_tasks else 0
-    today_pct = int((today_done / today_total) * 100) if today_total else 0
+    pct = round((done_tasks / total_tasks) * 100, 1) if total_tasks else 0
+    today_pct = round((today_done / today_total) * 100, 1) if today_total else 0
 
     task_select = """
-        SELECT dt.id, dt.task_date, dt.status, dt.content, dt.link,
+        SELECT dt.id, dt.task_date, dt.status, dt.content, dt.title, dt.link, dt.idea_id,
+               dt.created_at,
                p.id AS platform_id, p.name, p.format, p.tier,
                COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time
         FROM daily_tasks dt
@@ -936,45 +1142,241 @@ def dashboard(org_id):
     overdue_list = [
         dict(r)
         for r in db.execute(
-            task_select + " AND dt.status = 'pending' AND dt.task_date < ? ORDER BY dt.task_date ASC LIMIT 6",
+            task_select
+            + " AND dt.status = 'pending' AND dt.task_date < ? ORDER BY dt.task_date ASC, best_time LIMIT 6",
             (org_id, today_iso),
         ).fetchall()
     ]
     upcoming_rows = db.execute(
-        task_select + " AND dt.status != 'done' AND dt.task_date BETWEEN ? AND ? ORDER BY dt.task_date, best_time LIMIT 40",
-        (org_id, today_iso, week_end),
+        task_select
+        + " AND dt.status != 'done' AND dt.task_date >= ? AND dt.task_date <= ? ORDER BY dt.task_date, best_time, p.tier LIMIT 8",
+        (org_id, today_iso, (today + timedelta(days=21)).isoformat()),
     ).fetchall()
-    upcoming_by_day = {}
+    upcoming_tasks = []
     for row in upcoming_rows:
-        upcoming_by_day.setdefault(row["task_date"], []).append(dict(row))
-    upcoming_days = []
-    for offset in range(8):
-        day = today + timedelta(days=offset)
-        key = day.isoformat()
-        upcoming_days.append({
-            "date": key,
-            "label": "Today" if offset == 0 else day.strftime("%a %d %b"),
-            "tasks": upcoming_by_day.get(key, []),
-        })
+        task = dict(row)
+        task_date = row["task_date"] or ""
+        task["is_today"] = task_date == today_iso
+        try:
+            task["date_label"] = "Today" if task_date == today_iso else date.fromisoformat(task_date).strftime("%b %d")
+        except ValueError:
+            task["date_label"] = task_date
+        task["display_title"] = task.get("title") or task.get("name") or "Untitled content"
+        upcoming_tasks.append(task)
+
+    review_ideas = [
+        dict(r)
+        for r in db.execute(
+            """
+            SELECT ci.id, ci.title, ci.pillar, ci.priority, ci.status, ci.created_at,
+                   p.name AS platform_name
+            FROM content_ideas ci
+            LEFT JOIN platforms p ON p.id = ci.platform_id
+            WHERE ci.org_id = ? AND ci.status = 'in-progress'
+            ORDER BY ci.created_at DESC LIMIT 4
+            """,
+            (org_id,),
+        ).fetchall()
+    ]
+    approved_ideas = [
+        dict(r)
+        for r in db.execute(
+            """
+            SELECT ci.id, ci.title, ci.pillar, ci.priority, ci.status, ci.created_at,
+                   p.name AS platform_name
+            FROM content_ideas ci
+            LEFT JOIN platforms p ON p.id = ci.platform_id
+            WHERE ci.org_id = ? AND ci.status = 'approved'
+            ORDER BY ci.created_at DESC LIMIT 4
+            """,
+            (org_id,),
+        ).fetchall()
+    ]
+    attention_count = overdue_tasks + len(review_ideas) + len(approved_ideas)
 
     recent_ideas = [
         dict(r)
         for r in db.execute(
             """
-            SELECT id, title, pillar, status, source_date, created_at
-            FROM content_ideas WHERE org_id = ?
-            ORDER BY created_at DESC LIMIT 5
+            SELECT ci.id, ci.title, ci.pillar, ci.status, ci.priority, ci.created_at,
+                   ci.updated_at, ci.converted_task_id, p.name AS platform_name
+            FROM content_ideas ci
+            LEFT JOIN platforms p ON p.id = ci.platform_id
+            WHERE ci.org_id = ?
+            ORDER BY COALESCE(NULLIF(ci.updated_at, ''), ci.created_at) DESC, ci.id DESC
+            LIMIT 4
             """,
             (org_id,),
         ).fetchall()
     ]
-    recent_done = [
+    matched_intel = [
         dict(r)
         for r in db.execute(
-            task_select + " AND dt.status = 'done' ORDER BY dt.task_date DESC LIMIT 5",
+            """
+            SELECT m.id, m.relevance_score, m.relevance_level, m.review_status, m.saved_at,
+                   m.dismissed_at, m.content_idea_id, ga.title, ga.description, ga.category,
+                   ga.source_name, ga.source_url, ga.published_at, ga.discovered_at
+            FROM organization_activity_matches m
+            JOIN global_activities ga ON ga.id = m.activity_id
+            WHERE m.org_id = ? AND ga.status = 'active' AND COALESCE(m.dismissed_at, '') = ''
+            ORDER BY m.relevance_score DESC, ga.published_at DESC
+            LIMIT 4
+            """,
             (org_id,),
         ).fetchall()
     ]
+
+    activity_range = (request.args.get("activity_range") or "30").strip()
+    if activity_range not in {"7", "30", "90"}:
+        activity_range = "30"
+    visible_days = int(activity_range)
+    days_before = visible_days // 2
+    days_after = visible_days - 1 - days_before
+    activity_start = today - timedelta(days=days_before)
+    activity_end = today + timedelta(days=days_after)
+    activity_start_iso = activity_start.isoformat()
+    activity_end_iso = activity_end.isoformat()
+    schedule_by_day = {
+        row["day"]: dict(row)
+        for row in db.execute(
+            """
+            SELECT task_date AS day, COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS completed
+            FROM daily_tasks
+            WHERE org_id = ? AND deleted = 0 AND task_date BETWEEN ? AND ?
+            GROUP BY task_date
+            """,
+            (org_id, activity_start_iso, activity_end_iso),
+        ).fetchall()
+    }
+    ideas_by_day = {
+        row["day"]: row["total"]
+        for row in db.execute(
+            """
+            SELECT date(created_at) AS day, COUNT(*) AS total
+            FROM content_ideas
+            WHERE org_id = ? AND date(created_at) BETWEEN ? AND ?
+            GROUP BY date(created_at)
+            """,
+            (org_id, activity_start_iso, activity_end_iso),
+        ).fetchall()
+    }
+    signals_by_day = {
+        row["day"]: row["total"]
+        for row in db.execute(
+            """
+            SELECT date(reviewed_at) AS day, COUNT(*) AS total
+            FROM organization_activity_matches
+            WHERE org_id = ? AND COALESCE(reviewed_at, '') != ''
+              AND date(reviewed_at) BETWEEN ? AND ?
+            GROUP BY date(reviewed_at)
+            """,
+            (org_id, activity_start_iso, activity_end_iso),
+        ).fetchall()
+    }
+    activity_series = []
+    for day in _date_series(activity_start, activity_end):
+        key = day.isoformat()
+        schedule = schedule_by_day.get(key, {})
+        activity_series.append({
+            "date": key,
+            "label": day.strftime("%a"),
+            "full_label": day.strftime("%b %d"),
+            "scheduled": schedule.get("total", 0) or 0,
+            "completed": schedule.get("completed", 0) or 0,
+            "ideas": ideas_by_day.get(key, 0) or 0,
+            "signals": signals_by_day.get(key, 0) or 0,
+        })
+
+    recent_activity = []
+    recent_task_rows = db.execute(
+        task_select + " ORDER BY dt.created_at DESC, dt.id DESC LIMIT 6",
+        (org_id,),
+    ).fetchall()
+    for row in recent_task_rows:
+        recent_activity.append({
+            "kind": "content",
+            "title": row["title"] or row["name"] or "Untitled content",
+            "detail": f"{row['name']} · {row['status']}",
+            "timestamp": row["created_at"],
+            "timestamp_label": _pretty_timestamp(row["created_at"]),
+            "task_id": row["id"],
+            "href": "",
+        })
+    recent_idea_rows = db.execute(
+        """
+        SELECT id, title, status, created_at, updated_at
+        FROM content_ideas WHERE org_id = ?
+        ORDER BY COALESCE(NULLIF(updated_at, ''), created_at) DESC, id DESC LIMIT 6
+        """,
+        (org_id,),
+    ).fetchall()
+    for row in recent_idea_rows:
+        stamp = row["updated_at"] or row["created_at"]
+        recent_activity.append({
+            "kind": "idea",
+            "title": row["title"],
+            "detail": f"Idea · {row['status']}",
+            "timestamp": stamp,
+            "timestamp_label": _pretty_timestamp(stamp),
+            "task_id": None,
+            "idea_id": row["id"],
+            "href": "",
+        })
+    recent_signal_rows = db.execute(
+        """
+        SELECT m.id, m.reviewed_at, ga.title
+        FROM organization_activity_matches m
+        JOIN global_activities ga ON ga.id = m.activity_id
+        WHERE m.org_id = ? AND COALESCE(m.reviewed_at, '') != ''
+        ORDER BY m.reviewed_at DESC LIMIT 4
+        """,
+        (org_id,),
+    ).fetchall()
+    for row in recent_signal_rows:
+        recent_activity.append({
+            "kind": "signal",
+            "title": row["title"],
+            "detail": "Intelligence signal reviewed",
+            "timestamp": row["reviewed_at"],
+            "timestamp_label": _pretty_timestamp(row["reviewed_at"]),
+            "task_id": None,
+            "href": url_for("intelligence", org_id=org_id),
+        })
+
+    def _activity_sort_key(item):
+        try:
+            return datetime.fromisoformat(str(item.get("timestamp") or "").replace(" ", "T"))
+        except (TypeError, ValueError):
+            return datetime.min
+
+    recent_activity.sort(key=_activity_sort_key, reverse=True)
+    recent_activity = recent_activity[:8]
+
+    profile_row = db.execute(
+        "SELECT * FROM company_profiles WHERE org_id = ?", (org_id,)
+    ).fetchone()
+    profile = dict(profile_row) if profile_row else {}
+    active_campaigns = count(
+        "SELECT COUNT(*) AS c FROM company_context WHERE org_id = ? AND status = 'active'",
+        (org_id,),
+    )
+    watch_topics = count(
+        "SELECT COUNT(*) AS c FROM company_watch_topics WHERE org_id = ? AND active = 1",
+        (org_id,),
+    )
+    social_profiles = count(
+        "SELECT COUNT(*) AS c FROM company_social_profiles WHERE org_id = ?", (org_id,)
+    )
+    org_pillars = count(
+        "SELECT COUNT(*) AS c FROM company_content_pillars WHERE org_id = ? AND active = 1",
+        (org_id,),
+    )
+    quality_row = db.execute(
+        "SELECT AVG(quality_score) AS quality FROM content_generation_history WHERE org_id = ?",
+        (org_id,),
+    ).fetchone()
+    quality_avg = round(quality_row["quality"], 1) if quality_row and quality_row["quality"] is not None else None
 
     hour = datetime.now().hour
     greeting = "Good morning" if hour < 12 else ("Good afternoon" if hour < 18 else "Good evening")
@@ -986,7 +1388,10 @@ def dashboard(org_id):
         org_id=org_id,
         greeting=greeting,
         today=today,
+        today_iso=today_iso,
         total_tasks=total_tasks,
+        scheduled_tasks=scheduled_tasks,
+        unscheduled_tasks=unscheduled_tasks,
         done_tasks=done_tasks,
         pending_tasks=pending_tasks,
         overdue_tasks=overdue_tasks,
@@ -995,14 +1400,31 @@ def dashboard(org_id):
         today_pct=today_pct,
         upcoming_7=upcoming_7,
         ideas_total=ideas_total,
+        ideas_active=ideas_active,
+        ideas_in_review=ideas_in_review,
+        ideas_approved=ideas_approved,
         ideas_published=ideas_published,
         matches_pending=matches_pending,
         pct=pct,
         today_tasks=today_tasks,
         overdue_list=overdue_list,
-        upcoming_days=upcoming_days,
+        upcoming_tasks=upcoming_tasks,
+        review_ideas=review_ideas,
+        approved_ideas=approved_ideas,
+        attention_count=attention_count,
         recent_ideas=recent_ideas,
-        recent_done=recent_done,
+        matched_intel=matched_intel,
+        recent_activity=recent_activity,
+        activity_series=activity_series,
+        activity_start=activity_start_iso,
+        activity_end=activity_end_iso,
+        activity_range=activity_range,
+        profile=profile,
+        active_campaigns=active_campaigns,
+        watch_topics=watch_topics,
+        social_profiles=social_profiles,
+        org_pillars=org_pillars,
+        quality_avg=quality_avg,
     )
 
 
@@ -1422,199 +1844,583 @@ def ideas(org_id):
     )
 
 
+def _idea_stats(db, org_id, filters, start_iso, end_iso):
+    where, params = _idea_filter_clause(filters, start_iso, end_iso)
+    params[0] = org_id
+    row = db.execute(
+        f"""
+        SELECT COUNT(*) AS total,
+               COALESCE(SUM(CASE WHEN ci.status = 'idea' THEN 1 ELSE 0 END), 0) AS ideas,
+               COALESCE(SUM(CASE WHEN ci.status = 'in-progress' THEN 1 ELSE 0 END), 0) AS in_review,
+               COALESCE(SUM(CASE WHEN ci.status = 'approved' THEN 1 ELSE 0 END), 0) AS approved,
+               COALESCE(SUM(CASE WHEN ci.status = 'scheduled' THEN 1 ELSE 0 END), 0) AS scheduled,
+               COALESCE(SUM(CASE WHEN ci.status = 'published' THEN 1 ELSE 0 END), 0) AS published,
+               COALESCE(SUM(CASE WHEN ci.status = 'archived' THEN 1 ELSE 0 END), 0) AS archived
+        FROM content_ideas ci
+        WHERE {where}
+        """,
+        params,
+    ).fetchone()
+    values = dict(row) if row else {}
+    return {key: int(values.get(key) or 0) for key in (
+        "total", "ideas", "in_review", "approved", "scheduled", "published", "archived"
+    )}
+
+
+def _change_pct(current, previous):
+    if current is None or previous in (None, 0):
+        return None
+    return round(((current - previous) / previous) * 100, 1)
+
+
+def _build_metrics_payload(db, org_id, filters):
+    start_d = filters["start"]
+    end_d = filters["end"]
+    start_iso = filters["start_iso"]
+    end_iso = filters["end_iso"]
+    period_days = (end_d - start_d).days + 1
+    previous_end = start_d - timedelta(days=1)
+    previous_start = previous_end - timedelta(days=period_days - 1)
+
+    current_tasks = _task_stats(db, org_id, filters, start_iso, end_iso)
+    previous_tasks = _task_stats(
+        db, org_id, filters, previous_start.isoformat(), previous_end.isoformat()
+    )
+    current_ideas = _idea_stats(db, org_id, filters, start_iso, end_iso)
+    previous_ideas = _idea_stats(
+        db, org_id, filters, previous_start.isoformat(), previous_end.isoformat()
+    )
+
+    where, params = _task_filter_clause(filters)
+    params[0] = org_id
+    task_rows = [
+        dict(row)
+        for row in db.execute(
+            f"""
+            SELECT dt.id, dt.task_date, dt.status, dt.title, dt.content,
+                   p.id AS platform_id, p.name AS platform_name, p.format AS platform_format,
+                   COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time,
+                   ci.pillar AS idea_pillar, ci.campaign AS idea_campaign,
+                   (SELECT MAX(gh.quality_score)
+                    FROM content_generation_history gh
+                    WHERE gh.task_id = dt.id) AS quality_score
+            FROM daily_tasks dt
+            JOIN platforms p ON p.id = dt.platform_id
+            LEFT JOIN content_ideas ci ON ci.id = dt.idea_id
+            WHERE {where}
+            ORDER BY dt.task_date DESC, dt.id DESC
+            """,
+            params,
+        ).fetchall()
+    ]
+
+    social_rows = db.execute(
+        "SELECT platform, verification_status FROM company_social_profiles WHERE org_id = ?",
+        (org_id,),
+    ).fetchall()
+    social_map = {
+        (row["platform"] or "").strip().lower(): row["verification_status"] or "unchecked"
+        for row in social_rows
+    }
+
+    platform_map = {}
+    for task in task_rows:
+        key = task["platform_name"] or "Unassigned"
+        item = platform_map.setdefault(key, {
+            "id": task["platform_id"],
+            "name": key,
+            "scheduled": 0,
+            "completed": 0,
+            "pending": 0,
+            "formats": set(),
+            "external_available": False,
+            "connection": social_map.get(key.strip().lower(), "not_connected"),
+        })
+        item["scheduled"] += 1
+        if task["status"] == "done":
+            item["completed"] += 1
+        elif task["status"] == "pending":
+            item["pending"] += 1
+        item["formats"].add(_content_format_label(task["platform_format"]))
+    platform_rows = []
+    for item in platform_map.values():
+        item["formats"] = sorted(item["formats"])
+        item["format_count"] = len(item["formats"])
+        item["completion_rate"] = (
+            round((item["completed"] / item["scheduled"]) * 100, 1) if item["scheduled"] else None
+        )
+        item["external"] = {
+            "reach": None,
+            "impressions": None,
+            "engagement": None,
+            "engagement_rate": None,
+            "audience_growth": None,
+        }
+        platform_rows.append(item)
+    platform_rows.sort(key=lambda row: (-row["scheduled"], row["name"].lower()))
+    max_platform_volume = max((row["scheduled"] for row in platform_rows), default=0)
+    for row in platform_rows:
+        row["share"] = round((row["scheduled"] / max_platform_volume) * 100, 1) if max_platform_volume else 0
+
+    format_map = {}
+    for task in task_rows:
+        label = _content_format_label(task["platform_format"])
+        item = format_map.setdefault(label, {
+            "name": label,
+            "scheduled": 0,
+            "completed": 0,
+            "pending": 0,
+        })
+        item["scheduled"] += 1
+        if task["status"] == "done":
+            item["completed"] += 1
+        elif task["status"] == "pending":
+            item["pending"] += 1
+    format_rows = list(format_map.values())
+    for item in format_rows:
+        item["completion_rate"] = (
+            round((item["completed"] / item["scheduled"]) * 100, 1) if item["scheduled"] else None
+        )
+        item["external"] = {
+            "reach": None,
+            "impressions": None,
+            "engagement": None,
+            "engagement_rate": None,
+        }
+    format_rows.sort(key=lambda row: (-row["scheduled"], row["name"].lower()))
+
+    idea_where, idea_params = _idea_filter_clause(filters, start_iso, end_iso)
+    idea_params[0] = org_id
+    idea_rows = [
+        dict(row)
+        for row in db.execute(
+            f"""
+            SELECT ci.id, ci.title, ci.status, ci.priority, ci.pillar, ci.campaign,
+                   ci.created_at, ci.converted_task_id, p.name AS platform_name
+            FROM content_ideas ci
+            LEFT JOIN platforms p ON p.id = ci.platform_id
+            WHERE {idea_where}
+            ORDER BY ci.created_at DESC, ci.id DESC
+            """,
+            idea_params,
+        ).fetchall()
+    ]
+
+    org_pillars = [
+        row["name"]
+        for row in db.execute(
+            """
+            SELECT name FROM company_content_pillars
+            WHERE org_id = ? AND active = 1 ORDER BY sort_order, name
+            """,
+            (org_id,),
+        ).fetchall()
+        if row["name"]
+    ]
+    pillar_names = list(dict.fromkeys(org_pillars + [
+        row["pillar"] for row in idea_rows if row["pillar"]
+    ]))
+    if filters.get("pillar") and filters["pillar"] not in pillar_names:
+        pillar_names.append(filters["pillar"])
+
+    pillar_rows = []
+    for name in pillar_names:
+        linked_tasks = [task for task in task_rows if task["idea_pillar"] == name]
+        linked_ideas = [idea for idea in idea_rows if idea["pillar"] == name]
+        pillar_rows.append({
+            "name": name,
+            "ideas": len(linked_ideas),
+            "in_review": sum(1 for idea in linked_ideas if idea["status"] == "in-progress"),
+            "approved": sum(1 for idea in linked_ideas if idea["status"] == "approved"),
+            "scheduled": len(linked_tasks),
+            "completed": sum(1 for task in linked_tasks if task["status"] == "done"),
+            "completion_rate": (
+                round((sum(1 for task in linked_tasks if task["status"] == "done") / len(linked_tasks)) * 100, 1)
+                if linked_tasks else None
+            ),
+        })
+    pillar_rows.sort(key=lambda row: (-row["scheduled"], -row["ideas"], row["name"].lower()))
+
+    context_rows = db.execute(
+        """
+        SELECT title, category, start_date, end_date, status
+        FROM company_context WHERE org_id = ? ORDER BY created_at DESC
+        """,
+        (org_id,),
+    ).fetchall()
+    context_map = {row["title"]: dict(row) for row in context_rows if row["title"]}
+    campaign_names = list(dict.fromkeys(
+        list(context_map.keys()) + [row["campaign"] for row in idea_rows if row["campaign"]]
+    ))
+    if filters.get("campaign") and filters["campaign"] not in campaign_names:
+        campaign_names.append(filters["campaign"])
+    campaign_rows = []
+    for name in campaign_names:
+        linked_ideas = [idea for idea in idea_rows if idea["campaign"] == name]
+        linked_tasks = [task for task in task_rows if task["idea_campaign"] == name]
+        context = context_map.get(name, {})
+        campaign_rows.append({
+            "name": name,
+            "start_date": context.get("start_date") or "",
+            "end_date": context.get("end_date") or "",
+            "status": context.get("status") or "unlinked",
+            "ideas": len(linked_ideas),
+            "scheduled": len(linked_tasks),
+            "completed": sum(1 for task in linked_tasks if task["status"] == "done"),
+            "external": {
+                "reach": None,
+                "engagement": None,
+                "engagement_rate": None,
+                "conversions": None,
+            },
+        })
+    campaign_rows.sort(key=lambda row: (-row["scheduled"], -row["ideas"], row["name"].lower()))
+
+    task_day_rows = {
+        row["day"]: dict(row)
+        for row in db.execute(
+            f"""
+            SELECT dt.task_date AS day,
+                   COUNT(*) AS scheduled,
+                   COALESCE(SUM(CASE WHEN dt.status = 'done' THEN 1 ELSE 0 END), 0) AS completed
+            FROM daily_tasks dt
+            JOIN platforms p ON p.id = dt.platform_id
+            LEFT JOIN content_ideas ci ON ci.id = dt.idea_id
+            WHERE {where}
+            GROUP BY dt.task_date
+            """,
+            params,
+        ).fetchall()
+    }
+    idea_day_rows = {
+        row["day"]: row["total"]
+        for row in db.execute(
+            f"""
+            SELECT date(ci.created_at) AS day, COUNT(*) AS total
+            FROM content_ideas ci
+            WHERE {idea_where}
+            GROUP BY date(ci.created_at)
+            """,
+            idea_params,
+        ).fetchall()
+    }
+    series = []
+    for day in _date_series(start_d, end_d):
+        key = day.isoformat()
+        counts = task_day_rows.get(key, {})
+        series.append({
+            "date": key,
+            "label": day.strftime("%a"),
+            "full_label": day.strftime("%b %d"),
+            "scheduled": counts.get("scheduled", 0) or 0,
+            "completed": counts.get("completed", 0) or 0,
+            "ideas": idea_day_rows.get(key, 0) or 0,
+            "reach": None,
+            "impressions": None,
+            "engagement": None,
+            "engagement_rate": None,
+        })
+
+    max_day = max((item["scheduled"] for item in series), default=0)
+    heatmap_cells = [None] * start_d.weekday()
+    for item in series:
+        count = item["scheduled"]
+        if count <= 0 or max_day <= 0:
+            level = 0
+        else:
+            level = min(4, max(1, int((count / max_day) * 4 + 0.999)))
+        heatmap_cells.append({
+            "date": item["date"],
+            "label": item["full_label"],
+            "scheduled": count,
+            "completed": item["completed"],
+            "level": level,
+        })
+
+    completed_rows = [task for task in task_rows if task["status"] == "done"]
+    top_source = completed_rows if completed_rows else task_rows
+    top_source.sort(
+        key=lambda task: (
+            task["task_date"] or "",
+            float(task["quality_score"] or 0),
+            task["id"],
+        ),
+        reverse=True,
+    )
+    top_content = []
+    for task in top_source[:6]:
+        top_content.append({
+            "id": task["id"],
+            "title": task["title"] or task["platform_name"] or "Untitled content",
+            "platform": task["platform_name"],
+            "task_date": task["task_date"],
+            "status": task["status"],
+            "quality_score": task["quality_score"],
+            "reach": None,
+            "impressions": None,
+            "engagement": None,
+            "engagement_rate": None,
+        })
+
+    selected_platform = None
+    if filters.get("platform_id"):
+        platform_row = db.execute(
+            "SELECT id, name, format FROM platforms WHERE id = ? AND org_id = ?",
+            (filters["platform_id"], org_id),
+        ).fetchone()
+        if platform_row:
+            selected_platform = dict(platform_row)
+
+    active_filters = []
+    if selected_platform:
+        active_filters.append({
+            "label": "Platform",
+            "value": selected_platform["name"] + (f" · {selected_platform['format']}" if selected_platform.get("format") else ""),
+        })
+    if filters.get("pillar"):
+        active_filters.append({"label": "Pillar", "value": filters["pillar"]})
+    if filters.get("campaign"):
+        active_filters.append({"label": "Campaign", "value": filters["campaign"]})
+
+    top_platform = platform_rows[0] if platform_rows else None
+    pending_total = current_tasks["pending"]
+    external_state = {
+        "connected": False,
+        "message": "No platform analytics integration is connected. Reach, impressions, engagement, audience and conversion metrics are unavailable.",
+        "sources": [
+            {
+                "platform": row["platform"],
+                "status": row["verification_status"] or "unchecked",
+            }
+            for row in social_rows
+        ],
+    }
+
+    insights = []
+    if top_platform:
+        share = round((top_platform["scheduled"] / current_tasks["scheduled"]) * 100, 1) if current_tasks["scheduled"] else 0
+        insights.append({
+            "tone": "info",
+            "title": f"{top_platform['name']} carries the largest publishing load",
+            "explanation": "Scheduled volume is concentrated on one platform in the selected reporting period.",
+            "supporting": f"{top_platform['scheduled']} of {current_tasks['scheduled']} scheduled items ({share}%).",
+            "action": "Open scheduler",
+            "href": url_for("scheduler", org_id=org_id),
+        })
+    if pending_total:
+        insights.append({
+            "tone": "warning",
+            "title": "Workflow completion is lagging scheduled volume",
+            "explanation": "Pending calendar items remain in the selected period. Completion is a workflow state, not verified publication.",
+            "supporting": f"{current_tasks['completed']} completed · {pending_total} pending · {current_tasks['scheduled']} scheduled.",
+            "action": "Review pending work",
+            "href": url_for("scheduler", org_id=org_id),
+        })
+    if current_ideas["in_review"]:
+        insights.append({
+            "tone": "accent",
+            "title": "Ideas are waiting for review",
+            "explanation": "Review-stage ideas delay the handoff into scheduled production.",
+            "supporting": f"{current_ideas['in_review']} ideas in review · {current_ideas['approved']} approved.",
+            "action": "Open ideas",
+            "href": url_for("ideas", org_id=org_id),
+        })
+    if external_state["sources"]:
+        insights.append({
+            "tone": "warning",
+            "title": "Performance measurement is not connected",
+            "explanation": "Social profiles are configured, but no authorized analytics source is supplying measured reach or engagement.",
+            "supporting": f"{len(external_state['sources'])} social profile(s) configured · 0 analytics sources connected.",
+            "action": "Review platforms",
+            "href": url_for("platforms", org_id=org_id),
+        })
+    if not insights:
+        insights.append({
+            "tone": "info",
+            "title": "No activity in the selected period",
+            "explanation": "There is not enough operational data in this reporting range to identify a pattern.",
+            "supporting": "Adjust the date range or generate content to begin measuring operations.",
+            "action": "Open scheduler",
+            "href": url_for("scheduler", org_id=org_id),
+        })
+
+    report_summary = [
+        {"label": "Scheduled content", "value": current_tasks["scheduled"], "state": "measured"},
+        {"label": "Completed content", "value": current_tasks["completed"], "state": "workflow"},
+        {"label": "Completion rate", "value": current_tasks["completion_rate"], "state": "calculated"},
+        {"label": "Ideas created", "value": current_ideas["total"], "state": "measured"},
+        {"label": "Verified published content", "value": None, "state": "unavailable"},
+        {"label": "Reach", "value": None, "state": "unavailable"},
+        {"label": "Impressions", "value": None, "state": "unavailable"},
+        {"label": "Engagement", "value": None, "state": "unavailable"},
+        {"label": "Audience growth", "value": None, "state": "unavailable"},
+    ]
+
+    filter_options = {
+        "platforms": [
+            dict(row)
+            for row in db.execute(
+                "SELECT id, name, format FROM platforms WHERE org_id = ? AND active = 1 ORDER BY tier, name, format",
+                (org_id,),
+            ).fetchall()
+        ],
+        "pillars": list(dict.fromkeys(org_pillars + [
+            row["pillar"]
+            for row in db.execute(
+                "SELECT DISTINCT pillar FROM content_ideas WHERE org_id = ? AND COALESCE(pillar, '') != ''",
+                (org_id,),
+            ).fetchall()
+        ])),
+        "campaigns": list(dict.fromkeys(
+            [row["title"] for row in context_rows if row["title"]] + [
+                row["campaign"]
+                for row in db.execute(
+                    "SELECT DISTINCT campaign FROM content_ideas WHERE org_id = ? AND COALESCE(campaign, '') != ''",
+                    (org_id,),
+                ).fetchall()
+            ]
+        )),
+    }
+
+    return {
+        "filters": filters,
+        "current_tasks": current_tasks,
+        "previous_tasks": previous_tasks,
+        "current_ideas": current_ideas,
+        "previous_ideas": previous_ideas,
+        "changes": {
+            "scheduled": _change_pct(current_tasks["scheduled"], previous_tasks["scheduled"]),
+            "completed": _change_pct(current_tasks["completed"], previous_tasks["completed"]),
+            "ideas": _change_pct(current_ideas["total"], previous_ideas["total"]),
+        },
+        "series": series,
+        "heatmap_cells": heatmap_cells,
+        "platforms": platform_rows,
+        "formats": format_rows,
+        "pillars": pillar_rows,
+        "campaigns": campaign_rows,
+        "top_content": top_content,
+        "ideas": idea_rows,
+        "insights": insights,
+        "external": external_state,
+        "top_platform": top_platform,
+        "active_filters": active_filters,
+        "selected_platform": selected_platform,
+        "filter_options": filter_options,
+        "report_summary": report_summary,
+        "period_label": f"{start_d.strftime('%b %d, %Y')} – {end_d.strftime('%b %d, %Y')}",
+        "previous_period_label": f"{previous_start.strftime('%b %d')} – {previous_end.strftime('%b %d')}",
+    }
+
+
 @app.route("/org/<int:org_id>/metrics")
 def metrics(org_id):
+    db = get_db()
+    current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    if not current:
+        return redirect(url_for("index"))
+    session["org_id"] = org_id
+    filters = _metrics_filters()
+    payload = _build_metrics_payload(db, org_id, filters)
+    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    return render_template(
+        "metrics.html",
+        orgs=orgs,
+        current_org=current,
+        org_id=org_id,
+        **payload,
+    )
+
+
+@app.route("/org/<int:org_id>/metrics/export.csv")
+def metrics_export(org_id):
     db = get_db()
     if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
         return redirect(url_for("index"))
     session["org_id"] = org_id
-    total_tasks = db.execute(
-        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND deleted = 0",
-        (org_id,),
-    ).fetchone()["c"]
-    done_tasks = db.execute(
-        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND status='done' AND deleted = 0",
-        (org_id,),
-    ).fetchone()["c"]
-    pending_tasks = db.execute(
-        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND status='pending' AND deleted = 0",
-        (org_id,),
-    ).fetchone()["c"]
-    skip_tasks = db.execute(
-        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND status='skip' AND deleted = 0",
-        (org_id,),
-    ).fetchone()["c"]
-    total_ideas = db.execute(
-        "SELECT COUNT(*) AS c FROM content_ideas WHERE org_id = ?",
-        (org_id,),
-    ).fetchone()["c"]
-    published_ideas = db.execute(
-        "SELECT COUNT(*) AS c FROM content_ideas WHERE org_id = ? AND status='published'",
-        (org_id,),
-    ).fetchone()["c"]
-    pct = int((done_tasks / total_tasks) * 100) if total_tasks else 0
-
-    today = date.today()
-    today_iso = today.isoformat()
-    week_end = (today + timedelta(days=7)).isoformat()
-    week_start = (today - timedelta(days=6)).isoformat()
-
-    overdue_pending = db.execute(
-        """
-        SELECT COUNT(*) AS c FROM daily_tasks
-        WHERE org_id = ? AND deleted = 0 AND status = 'pending' AND task_date < ?
-        """,
-        (org_id, today_iso),
-    ).fetchone()["c"]
-    upcoming_7 = db.execute(
-        """
-        SELECT COUNT(*) AS c FROM daily_tasks
-        WHERE org_id = ? AND deleted = 0 AND task_date BETWEEN ? AND ?
-        """,
-        (org_id, today_iso, week_end),
-    ).fetchone()["c"]
-    today_tasks = db.execute(
-        "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = ? AND deleted = 0 AND task_date = ?",
-        (org_id, today_iso),
-    ).fetchone()["c"]
-    today_done = db.execute(
-        """
-        SELECT COUNT(*) AS c FROM daily_tasks
-        WHERE org_id = ? AND deleted = 0 AND task_date = ? AND status = 'done'
-        """,
-        (org_id, today_iso),
-    ).fetchone()["c"]
-
-    by_platform = [
-        dict(r)
-        for r in db.execute(
-            """
-            SELECT p.name,
-                   COUNT(*) AS total,
-                   COALESCE(SUM(CASE WHEN dt.status = 'done' THEN 1 ELSE 0 END), 0) AS done
-            FROM daily_tasks dt
-            JOIN platforms p ON p.id = dt.platform_id
-            WHERE dt.org_id = ? AND dt.deleted = 0
-            GROUP BY p.id, p.name
-            ORDER BY total DESC, p.name
-            """,
-            (org_id,),
-        ).fetchall()
-    ]
-    for row in by_platform:
-        row["pct"] = int((row["done"] / row["total"]) * 100) if row["total"] else 0
-
-    by_status = [
-        dict(r)
-        for r in db.execute(
-            """
-            SELECT status, COUNT(*) AS total
-            FROM daily_tasks
-            WHERE org_id = ? AND deleted = 0
-            GROUP BY status
-            """,
-            (org_id,),
-        ).fetchall()
-    ]
-    ideas_by_status = [
-        dict(r)
-        for r in db.execute(
-            """
-            SELECT status, COUNT(*) AS total
-            FROM content_ideas
-            WHERE org_id = ?
-            GROUP BY status
-            ORDER BY total DESC
-            """,
-            (org_id,),
-        ).fetchall()
-    ]
-
-    last7_rows = {
-        r["task_date"]: dict(r)
-        for r in db.execute(
-            """
-            SELECT task_date,
-                   COUNT(*) AS total,
-                   COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS done
-            FROM daily_tasks
-            WHERE org_id = ? AND deleted = 0 AND task_date BETWEEN ? AND ?
-            GROUP BY task_date
-            """,
-            (org_id, week_start, today_iso),
-        ).fetchall()
-    }
-    last7 = []
-    for offset in range(6, -1, -1):
-        day = today - timedelta(days=offset)
-        key = day.isoformat()
-        row = last7_rows.get(key, {"total": 0, "done": 0})
-        total = row["total"] or 0
-        done = row["done"] or 0
-        last7.append({
-            "date": key,
-            "label": day.strftime("%a"),
-            "total": total,
-            "done": done,
-            "pct": int((done / total) * 100) if total else 0,
-        })
-
-    upcoming_tasks = [
-        dict(r)
-        for r in db.execute(
-            """
-            SELECT dt.id, dt.task_date, dt.status,
-                   p.name AS platform,
-                   COALESCE(NULLIF(dt.best_time, ''), p.best_time) AS best_time
-            FROM daily_tasks dt
-            JOIN platforms p ON p.id = dt.platform_id
-            WHERE dt.org_id = ? AND dt.deleted = 0 AND dt.status != 'done'
-            ORDER BY dt.task_date ASC, best_time ASC
-            LIMIT 8
-            """,
-            (org_id,),
-        ).fetchall()
-    ]
-    recent_done = [
-        dict(r)
-        for r in db.execute(
-            """
-            SELECT dt.id, dt.task_date,
-                   p.name AS platform
-            FROM daily_tasks dt
-            JOIN platforms p ON p.id = dt.platform_id
-            WHERE dt.org_id = ? AND dt.deleted = 0 AND dt.status = 'done'
-            ORDER BY dt.task_date DESC
-            LIMIT 8
-            """,
-            (org_id,),
-        ).fetchall()
-    ]
-
-    orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
-    current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
-    return render_template(
-        "metrics.html",
-        total_tasks=total_tasks,
-        done_tasks=done_tasks,
-        pending_tasks=pending_tasks,
-        skip_tasks=skip_tasks,
-        total_ideas=total_ideas,
-        published_ideas=published_ideas,
-        pct=pct,
-        overdue_pending=overdue_pending,
-        upcoming_7=upcoming_7,
-        today_tasks=today_tasks,
-        today_done=today_done,
-        by_platform=by_platform,
-        by_status=by_status,
-        ideas_by_status=ideas_by_status,
-        last7=last7,
-        upcoming_tasks=upcoming_tasks,
-        recent_done=recent_done,
-        orgs=orgs,
-        current_org=current,
-        org_id=org_id,
+    filters = _metrics_filters()
+    payload = _build_metrics_payload(db, org_id, filters)
+    output = io.StringIO()
+    output.write("\ufeff")
+    writer = csv.writer(output)
+    writer.writerow(["Metrics export"])
+    writer.writerow(["Organization", db.execute(
+        "SELECT name FROM organizations WHERE id = ?", (org_id,)
+    ).fetchone()["name"]])
+    writer.writerow(["Reporting period", payload["period_label"]])
+    writer.writerow(["Date range", filters["start_iso"], filters["end_iso"]])
+    writer.writerow(["Platform filter", payload["selected_platform"]["name"] if payload["selected_platform"] else "All platforms"])
+    writer.writerow(["Pillar filter", filters["pillar"] or "All pillars"])
+    writer.writerow(["Campaign filter", filters["campaign"] or "All campaigns"])
+    writer.writerow([])
+    writer.writerow(["Summary", "Value", "Data state"])
+    for item in payload["report_summary"]:
+        writer.writerow([item["label"], "Unavailable" if item["value"] is None else item["value"], item["state"]])
+    writer.writerow([])
+    writer.writerow(["Publishing consistency"])
+    writer.writerow(["Scheduled", "Completed", "Pending", "Skipped", "Active days", "Average per active day"])
+    active_days = payload["current_tasks"]["active_days"]
+    writer.writerow([
+        payload["current_tasks"]["scheduled"],
+        payload["current_tasks"]["completed"],
+        payload["current_tasks"]["pending"],
+        payload["current_tasks"]["skipped"],
+        active_days,
+        round(payload["current_tasks"]["scheduled"] / active_days, 1) if active_days else "Unavailable",
+    ])
+    writer.writerow([])
+    writer.writerow(["Platform performance (operational)"])
+    writer.writerow(["Platform", "Scheduled", "Completed", "Pending", "Completion rate", "Analytics"])
+    for row in payload["platforms"]:
+        writer.writerow([
+            row["name"], row["scheduled"], row["completed"], row["pending"],
+            "Unavailable" if row["completion_rate"] is None else f"{row['completion_rate']}%",
+            "Not connected",
+        ])
+    writer.writerow([])
+    writer.writerow(["Content format performance (operational)"])
+    writer.writerow(["Format", "Scheduled", "Completed", "Pending", "Completion rate", "Reach", "Engagement"])
+    for row in payload["formats"]:
+        writer.writerow([
+            row["name"], row["scheduled"], row["completed"], row["pending"],
+            "Unavailable" if row["completion_rate"] is None else f"{row['completion_rate']}%",
+            "Unavailable", "Unavailable",
+        ])
+    writer.writerow([])
+    writer.writerow(["Content pillars"])
+    writer.writerow(["Pillar", "Ideas", "In review", "Approved", "Scheduled", "Completed"])
+    for row in payload["pillars"]:
+        writer.writerow([
+            row["name"], row["ideas"], row["in_review"], row["approved"],
+            row["scheduled"], row["completed"],
+        ])
+    writer.writerow([])
+    writer.writerow(["Campaigns"])
+    writer.writerow(["Campaign", "Start", "End", "Ideas", "Scheduled", "Completed", "Reach", "Engagement"])
+    for row in payload["campaigns"]:
+        writer.writerow([
+            row["name"], row["start_date"], row["end_date"], row["ideas"],
+            row["scheduled"], row["completed"], "Unavailable", "Unavailable",
+        ])
+    writer.writerow([])
+    writer.writerow(["Key insights (interpretations of workflow data)"])
+    writer.writerow(["Insight", "Explanation", "Supporting data", "Recommended action"])
+    for row in payload["insights"]:
+        writer.writerow([row["title"], row["explanation"], row["supporting"], row["action"]])
+    writer.writerow([])
+    writer.writerow(["Recent completed content (external performance unavailable)"])
+    writer.writerow(["Title", "Platform", "Date", "Workflow status", "Quality score", "Reach", "Impressions", "Engagement"])
+    for row in payload["top_content"]:
+        writer.writerow([
+            row["title"], row["platform"], row["task_date"], row["status"],
+            "Unavailable" if row["quality_score"] is None else row["quality_score"],
+            "Unavailable", "Unavailable", "Unavailable",
+        ])
+    filename = f"metrics-org{org_id}-{filters['start_iso']}-to-{filters['end_iso']}.csv"
+    return Response(
+        output.getvalue(),
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
