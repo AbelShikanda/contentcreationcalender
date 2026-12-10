@@ -1,658 +1,298 @@
 {% extends "base.html" %}
+{% block body_class %}workspace-page knowledge-page{% endblock %}
 {% block content %}
-<div class="card">
-  <div class="card-header">
-    <h1>Knowledge Base</h1>
-    <div class="today-chip">Everything the generator knows about <strong>{{ current_org.name }}</strong></div>
-  </div>
-
-  <p class="section-lead">
-    Fill this in once and the content engine uses it for every draft. Each section can be created, edited and deleted.
-    Documents are uploaded, read and reprocessed here.
-  </p>
-
-  <div id="kb-msg" style="display:none;margin-bottom:0.75rem;padding:0.5rem 0.7rem;border-radius:6px;font-size:0.82rem;"></div>
-
-  <div class="tabs">
-    <button class="tab-btn active" onclick="showTab('profile', this)">Company Profile</button>
-    <button class="tab-btn" onclick="showTab('context', this)">Context</button>
-    <button class="tab-btn" onclick="showTab('activities', this)">Activities</button>
-    <button class="tab-btn" onclick="showTab('social', this)">Social Profiles</button>
-    <button class="tab-btn" onclick="showTab('watch', this)">Watch Topics</button>
-    <button class="tab-btn" onclick="showTab('pillars', this)">Content Pillars</button>
-    <button class="tab-btn" onclick="showTab('documents', this)">Documents</button>
-  </div>
-
-  <!-- ================= COMPANY PROFILE ================= -->
-  <div id="tab-profile" class="tab-panel active">
-    <div class="kb-card">
-      <h3>Company Profile</h3>
-      <div class="kb-sub">The core identity used to ground tone, audience and positioning.</div>
-      <div class="field-grid">
-        <div class="field"><label>Company name</label><input type="text" data-profile-field="company_name" value="{{ profile.company_name if profile else '' }}"></div>
-        <div class="field"><label>Industry</label><input type="text" data-profile-field="industry" value="{{ profile.industry if profile else '' }}"></div>
-        <div class="field"><label>Sub-industry</label><input type="text" data-profile-field="sub_industry" value="{{ profile.sub_industry if profile else '' }}"></div>
-        <div class="field"><label>Country</label><input type="text" data-profile-field="country" value="{{ profile.country if profile else '' }}"></div>
-        <div class="field"><label>City</label><input type="text" data-profile-field="city" value="{{ profile.city if profile else '' }}"></div>
-        <div class="field"><label>Website</label><input type="text" data-profile-field="website" value="{{ profile.website if profile else '' }}"></div>
-        <div class="field field-full"><label>Company description</label><textarea data-profile-field="company_description">{{ profile.company_description if profile else '' }}</textarea></div>
-        <div class="field"><label>Products</label><textarea data-profile-field="products">{{ profile.products if profile else '' }}</textarea></div>
-        <div class="field"><label>Services</label><textarea data-profile-field="services">{{ profile.services if profile else '' }}</textarea></div>
-        <div class="field"><label>Target audience</label><textarea data-profile-field="target_audience">{{ profile.target_audience if profile else '' }}</textarea></div>
-        <div class="field"><label>Customer demographics</label><textarea data-profile-field="customer_demographics">{{ profile.customer_demographics if profile else '' }}</textarea></div>
-        <div class="field"><label>Unique selling points</label><textarea data-profile-field="unique_selling_points">{{ profile.unique_selling_points if profile else '' }}</textarea></div>
-        <div class="field"><label>Brand positioning</label><textarea data-profile-field="brand_positioning">{{ profile.brand_positioning if profile else '' }}</textarea></div>
-        <div class="field"><label>Brand voice</label><textarea data-profile-field="brand_voice">{{ profile.brand_voice if profile else '' }}</textarea></div>
-        <div class="field"><label>Communication style</label><textarea data-profile-field="communication_style">{{ profile.communication_style if profile else '' }}</textarea></div>
-        <div class="field"><label>Marketing objectives</label><textarea data-profile-field="marketing_objectives">{{ profile.marketing_objectives if profile else '' }}</textarea></div>
-        <div class="field"><label>Business objectives</label><textarea data-profile-field="business_objectives">{{ profile.business_objectives if profile else '' }}</textarea></div>
-        <div class="field"><label>Competitors</label><textarea data-profile-field="competitors">{{ profile.competitors if profile else '' }}</textarea></div>
-        <div class="field"><label>Industry keywords</label><textarea data-profile-field="industry_keywords">{{ profile.industry_keywords if profile else '' }}</textarea></div>
-        <div class="field"><label>Keywords to avoid</label><textarea data-profile-field="keywords_to_avoid">{{ profile.keywords_to_avoid if profile else '' }}</textarea></div>
-        <div class="field"><label>Preferred language</label><input type="text" data-profile-field="preferred_language" value="{{ profile.preferred_language if profile else '' }}"></div>
-        <div class="field field-full"><label>Notes</label><textarea data-profile-field="notes">{{ profile.notes if profile else '' }}</textarea></div>
+<div class="ws-shell knowledge-shell">
+  <section class="ws-hero knowledge-hero">
+    <div class="ws-hero-copy">
+      <span class="ws-eyebrow"><span class="ws-live-dot tone-green" aria-hidden="true"></span> Organizational knowledge</span>
+      <div class="ws-title-row">
+        <h1>Knowledge Hub</h1>
+        <span class="ws-title-chip">{{ current_org.name }}</span>
       </div>
-      <div class="form-actions">
-        <button class="btn" style="background:#059669;" onclick="saveProfile()">Save profile</button>
-      </div>
+      <p>Manage the information that powers your organization's intelligence, research and content creation.</p>
     </div>
-  </div>
-
-  <!-- ================= CONTEXT ================= -->
-  <div id="tab-context" class="tab-panel">
-    <div class="kb-card">
-      <h3 id="context-form-title">Add context</h3>
-      <div class="kb-sub">Time-bound facts: campaigns, launches, events, constraints.</div>
-      <input type="hidden" id="context-id">
-      <div class="field-grid">
-        <div class="field"><label>Title *</label><input type="text" id="context-title"></div>
-        <div class="field"><label>Category</label><input type="text" id="context-category"></div>
-        <div class="field"><label>Start date</label><input type="date" id="context-start"></div>
-        <div class="field"><label>End date</label><input type="date" id="context-end"></div>
-        <div class="field"><label>Status</label>
-          <select id="context-status"><option value="active">active</option><option value="planned">planned</option><option value="completed">completed</option><option value="archived">archived</option></select>
-        </div>
-        <div class="field"><label>Priority</label>
-          <select id="context-priority"><option value="low">low</option><option value="medium" selected>medium</option><option value="high">high</option></select>
-        </div>
-        <div class="field"><label>Source</label><input type="text" id="context-source"></div>
-        <div class="field field-full"><label>Description</label><textarea id="context-description"></textarea></div>
-        <div class="field field-full"><label>Notes</label><textarea id="context-notes"></textarea></div>
-      </div>
-      <div class="form-actions">
-        <button class="btn" style="background:#059669;" onclick="saveContext()">Save context</button>
-        <button class="btn" style="background:#4b5563;" onclick="resetContext()">Clear</button>
-      </div>
+    <div class="ws-hero-actions knowledge-hero-actions">
+      <label class="ws-search knowledge-hero-search" for="knowledge-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        <input id="knowledge-search" type="search" placeholder="Search titles, text, tags, sources…" autocomplete="off">
+      </label>
+      <button type="button" class="ws-btn ws-btn-primary" id="knowledge-add">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        Add knowledge
+      </button>
+      <button type="button" class="ws-btn" id="knowledge-upload">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M5 20h14"/></svg>
+        Upload documents
+      </button>
+      <button type="button" class="ws-btn ws-btn-ghost" id="knowledge-add-source">Add source</button>
     </div>
-    <div class="kb-card">
-      <h3>Saved context</h3>
-      <table class="data-table">
-        <thead><tr><th>Title</th><th>Category</th><th>Dates</th><th>Status</th><th>Priority</th><th>Actions</th></tr></thead>
-        <tbody>
-          {% for ctx in context %}
-          <tr>
-            <td><strong>{{ ctx.title }}</strong>{% if ctx.description %}<br><span class="muted">{{ ctx.description[:120] }}</span>{% endif %}</td>
-            <td>{{ ctx.category or '—' }}</td>
-            <td class="muted">{{ ctx.start_date or '—' }}{% if ctx.end_date %} → {{ ctx.end_date }}{% endif %}</td>
-            <td><span class="pill {{ 'green' if ctx.status == 'active' else '' }}">{{ ctx.status }}</span></td>
-            <td>{{ ctx.priority }}</td>
-            <td><div class="row-actions">
-              <button class="btn btn-sm" onclick="editContext({{ ctx.id }})">Edit</button>
-              <button class="btn btn-sm" style="background:#7f1d1d;" onclick="deleteContext({{ ctx.id }})">Delete</button>
-            </div></td>
-          </tr>
+  </section>
+
+  <section class="ws-metrics knowledge-kpis" aria-label="Knowledge overview">
+    <div class="ws-metric knowledge-kpi">
+      <span class="ws-metric-icon tone-violet">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4Z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+      </span>
+      <div><span class="ws-metric-label">Total documents</span><strong id="knowledge-kpi-documents">{{ metrics.documents }}</strong><small>{{ metrics.storage_label }} stored</small></div>
+    </div>
+    <div class="ws-metric knowledge-kpi">
+      <span class="ws-metric-icon tone-cyan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7 15.3 7M8.7 13.3l6.6 3.7"/></svg>
+      </span>
+      <div><span class="ws-metric-label">Knowledge sources</span><strong id="knowledge-kpi-sources">{{ metrics.sources }}</strong><small>Context, strategy, social and watch records</small></div>
+    </div>
+    <div class="ws-metric knowledge-kpi">
+      <span class="ws-metric-icon tone-green">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+      </span>
+      <div><span class="ws-metric-label">Organization profiles</span><strong id="knowledge-kpi-profiles">{{ metrics.profiles }}</strong><small>{{ profile_completeness }}% profile completeness</small></div>
+    </div>
+    <div class="ws-metric knowledge-kpi">
+      <span class="ws-metric-icon tone-amber">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      </span>
+      <div><span class="ws-metric-label">Recently updated</span><strong id="knowledge-kpi-recent">{{ metrics.recently_updated }}</strong><small>Updated in the last 7 days</small></div>
+    </div>
+  </section>
+
+  <div class="knowledge-layout">
+    <aside class="knowledge-categories" aria-label="Knowledge categories">
+      <div class="knowledge-category-head">
+        <span class="ws-eyebrow">Library</span>
+        <span class="ws-chip" id="knowledge-category-total">{{ metrics.items }}</span>
+      </div>
+      <button type="button" class="knowledge-category active" data-category="All Knowledge">
+        <span class="knowledge-category-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
+        </span>
+        <span>All knowledge</span>
+        <strong data-category-count="All Knowledge">{{ metrics.items }}</strong>
+      </button>
+      {% for category in knowledge_categories %}
+      <button type="button" class="knowledge-category" data-category="{{ category.name }}">
+        <span class="knowledge-category-icon">
+          {% if category.name == 'Organization Profile' %}
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+          {% elif category.name == 'Content Strategy' %}
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+          {% elif category.name == 'Market Research' %}
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+          {% elif category.name == 'Sources' %}
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 1 16 0 8 8 0 0 1-16 0Z"/><path d="M2 12h20M12 4a13 13 0 0 1 0 16M12 4a13 13 0 0 0 0 16"/></svg>
           {% else %}
-          <tr><td colspan="6" class="muted">No context yet.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4Z"/><path d="M8 9h8M8 13h5"/></svg>
+          {% endif %}
+        </span>
+        <span>{{ category.name }}</span>
+        <strong data-category-count="{{ category.name }}">{{ category.count }}</strong>
+      </button>
+      {% endfor %}
+      <div class="knowledge-category-foot">
+        <span class="ws-eyebrow">Storage</span>
+        <strong>{{ metrics.storage_label }}</strong>
+        <small>{{ metrics.documents }} document{{ '' if metrics.documents == 1 else 's' }} in this organization</small>
+      </div>
+    </aside>
 
-  <!-- ================= ACTIVITIES ================= -->
-  <div id="tab-activities" class="tab-panel">
-    <div class="kb-card">
-      <h3 id="activity-form-title">Add activity</h3>
-      <div class="kb-sub">What the company is doing: launches, events, partnerships, milestones.</div>
-      <input type="hidden" id="activity-id">
-      <div class="field-grid">
-        <div class="field"><label>Title *</label><input type="text" id="activity-title"></div>
-        <div class="field"><label>Activity type</label><input type="text" id="activity-type"></div>
-        <div class="field"><label>Start date</label><input type="date" id="activity-start"></div>
-        <div class="field"><label>End date</label><input type="date" id="activity-end"></div>
-        <div class="field"><label>Priority</label>
-          <select id="activity-priority"><option value="low">low</option><option value="medium" selected>medium</option><option value="high">high</option></select>
+    <main class="knowledge-main">
+      <div class="knowledge-toolbar">
+        <div class="knowledge-toolbar-copy">
+          <span class="ws-eyebrow" id="knowledge-active-category">All knowledge</span>
+          <strong id="knowledge-result-count">{{ metrics.items }} items</strong>
         </div>
-        <div class="field"><label>Status</label>
-          <select id="activity-status"><option value="upcoming">upcoming</option><option value="active">active</option><option value="completed">completed</option><option value="cancelled">cancelled</option></select>
-        </div>
-        <div class="field"><label>Source</label><input type="text" id="activity-source"></div>
-        <div class="field"><label>Verification</label>
-          <select id="activity-verification"><option value="unverified">unverified</option><option value="verified">verified</option></select>
-        </div>
-        <div class="field"><label>Content relevance</label><input type="text" id="activity-relevance"></div>
-        <div class="field field-full"><label>Description</label><textarea id="activity-description"></textarea></div>
-        <div class="field field-full">
-          <label class="checkbox-row"><input type="checkbox" id="activity-shareable"> Shareable publicly</label>
-          <label class="checkbox-row" style="margin-top:0.4rem;"><input type="checkbox" id="activity-approval"> Requires approval</label>
+        <div class="knowledge-toolbar-controls">
+          <select class="ws-select" id="knowledge-sort" aria-label="Sort knowledge">
+            <option value="updated">Recently updated</option>
+            <option value="created">Newest first</option>
+            <option value="name">Name A–Z</option>
+            <option value="type">Type</option>
+          </select>
+          <div class="ws-view-switch" aria-label="Knowledge view">
+            <button type="button" class="active" data-knowledge-view="grid">Grid</button>
+            <button type="button" data-knowledge-view="list">List</button>
+          </div>
         </div>
       </div>
-      <div class="form-actions">
-        <button class="btn" style="background:#059669;" onclick="saveActivity()">Save activity</button>
-        <button class="btn" style="background:#4b5563;" onclick="resetActivity()">Clear</button>
+      <div class="knowledge-active-filters" id="knowledge-active-filters" hidden></div>
+      <div class="knowledge-grid" id="knowledge-grid" aria-live="polite"></div>
+      <div class="knowledge-list" id="knowledge-list" hidden aria-live="polite"></div>
+      <div class="knowledge-empty" id="knowledge-empty" hidden>
+        <span class="ws-empty-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
+        </span>
+        <h3>No knowledge found</h3>
+        <p id="knowledge-empty-copy">Adjust the search or choose another category.</p>
+        <button type="button" class="ws-btn ws-btn-primary" id="knowledge-empty-add">Add knowledge</button>
       </div>
-    </div>
-    <div class="kb-card">
-      <h3>Saved activities</h3>
-      <table class="data-table">
-        <thead><tr><th>Title</th><th>Type</th><th>Dates</th><th>Status</th><th>Shareable</th><th>Actions</th></tr></thead>
-        <tbody>
-          {% for a in activities %}
-          <tr>
-            <td><strong>{{ a.title }}</strong>{% if a.description %}<br><span class="muted">{{ a.description[:120] }}</span>{% endif %}</td>
-            <td>{{ a.activity_type or '—' }}</td>
-            <td class="muted">{{ a.start_date or '—' }}{% if a.end_date %} → {{ a.end_date }}{% endif %}</td>
-            <td><span class="pill">{{ a.status }}</span></td>
-            <td>{{ 'Yes' if a.shareable else 'No' }}</td>
-            <td><div class="row-actions">
-              <button class="btn btn-sm" onclick="editActivity({{ a.id }})">Edit</button>
-              <button class="btn btn-sm" style="background:#7f1d1d;" onclick="deleteActivity({{ a.id }})">Delete</button>
-            </div></td>
-          </tr>
-          {% else %}
-          <tr><td colspan="6" class="muted">No activities yet.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
+    </main>
 
-  <!-- ================= SOCIAL ================= -->
-  <div id="tab-social" class="tab-panel">
-    <div class="kb-card">
-      <h3 id="social-form-title">Add social profile</h3>
-      <div class="kb-sub">Official links used for verification and link suggestions.</div>
-      <input type="hidden" id="social-id">
-      <div class="field-grid">
-        <div class="field"><label>Platform *</label><input type="text" id="social-platform" placeholder="LinkedIn, X, Instagram..."></div>
-        <div class="field"><label>Profile URL *</label><input type="text" id="social-url" placeholder="https://..."></div>
-      </div>
-      <div class="form-actions">
-        <button class="btn" style="background:#059669;" onclick="saveSocial()">Save profile</button>
-        <button class="btn" style="background:#4b5563;" onclick="resetSocial()">Clear</button>
-      </div>
-    </div>
-    <div class="kb-card">
-      <h3>Saved social profiles</h3>
-      <table class="data-table">
-        <thead><tr><th>Platform</th><th>URL</th><th>Verification</th><th>Actions</th></tr></thead>
-        <tbody>
-          {% for s in social %}
-          <tr>
-            <td><strong>{{ s.platform }}</strong></td>
-            <td class="muted" style="word-break:break-all;">{{ s.url }}</td>
-            <td><span class="pill {{ 'green' if s.verification_status == 'verified' else ('red' if s.verification_status == 'failed' else '') }}">{{ s.verification_status }}</span></td>
-            <td><div class="row-actions">
-              <button class="btn btn-sm" onclick="editSocial({{ s.id }})">Edit</button>
-              <button class="btn btn-sm" style="background:#1f3a5f;" onclick="checkSocial({{ s.id }})">Check</button>
-              <button class="btn btn-sm" style="background:#7f1d1d;" onclick="deleteSocial({{ s.id }})">Delete</button>
-            </div></td>
-          </tr>
-          {% else %}
-          <tr><td colspan="4" class="muted">No social profiles yet.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  <!-- ================= WATCH TOPICS ================= -->
-  <div id="tab-watch" class="tab-panel">
-    <div class="kb-card">
-      <h3 id="watch-form-title">Add watch topic</h3>
-      <div class="kb-sub">Signals the intelligence collector should monitor.</div>
-      <input type="hidden" id="watch-id">
-      <div class="field-grid">
-        <div class="field"><label>Topic *</label><input type="text" id="watch-topic"></div>
-        <div class="field"><label>Category</label><input type="text" id="watch-category"></div>
-        <div class="field"><label>Keywords</label><input type="text" id="watch-keywords" placeholder="comma, separated"></div>
-        <div class="field"><label>Excluded keywords</label><input type="text" id="watch-excluded"></div>
-        <div class="field"><label>Geographic scope</label><input type="text" id="watch-geo" value="global"></div>
-        <div class="field"><label>Priority</label>
-          <select id="watch-priority"><option value="low">low</option><option value="medium" selected>medium</option><option value="high">high</option></select>
+    <aside class="knowledge-sidebar">
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-eyebrow">Profile</span><h2>Coverage</h2></div>
+          <span class="ws-chip">{{ profile_completeness }}%</span>
         </div>
-        <div class="field field-full"><label class="checkbox-row"><input type="checkbox" id="watch-active" checked> Active</label></div>
-      </div>
-      <div class="form-actions">
-        <button class="btn" style="background:#059669;" onclick="saveWatch()">Save topic</button>
-        <button class="btn" style="background:#4b5563;" onclick="resetWatch()">Clear</button>
-      </div>
-    </div>
-    <div class="kb-card">
-      <h3>Saved watch topics</h3>
-      <table class="data-table">
-        <thead><tr><th>Topic</th><th>Keywords</th><th>Scope</th><th>Priority</th><th>Active</th><th>Actions</th></tr></thead>
-        <tbody>
-          {% for w in watch %}
-          <tr>
-            <td><strong>{{ w.topic }}</strong>{% if w.category %}<br><span class="muted">{{ w.category }}</span>{% endif %}</td>
-            <td class="muted">{{ w.keywords or '—' }}</td>
-            <td>{{ w.geographic_scope }}</td>
-            <td>{{ w.priority }}</td>
-            <td><span class="pill {{ 'green' if w.active else 'red' }}">{{ 'active' if w.active else 'paused' }}</span></td>
-            <td><div class="row-actions">
-              <button class="btn btn-sm" onclick="editWatch({{ w.id }})">Edit</button>
-              <button class="btn btn-sm" style="background:#4b5563;" onclick="toggleWatch({{ w.id }})">{{ 'Pause' if w.active else 'Activate' }}</button>
-              <button class="btn btn-sm" style="background:#7f1d1d;" onclick="deleteWatch({{ w.id }})">Delete</button>
-            </div></td>
-          </tr>
-          {% else %}
-          <tr><td colspan="6" class="muted">No watch topics yet.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  <!-- ================= PILLARS ================= -->
-  <div id="tab-pillars" class="tab-panel">
-    <div class="kb-card">
-      <h3 id="pillar-form-title">Add content pillar</h3>
-      <div class="kb-sub">Recurring themes that every content plan should cover.</div>
-      <input type="hidden" id="pillar-id">
-      <div class="field-grid">
-        <div class="field"><label>Name *</label><input type="text" id="pillar-name"></div>
-        <div class="field"><label>Type</label>
-          <select id="pillar-type"><option value="primary">primary</option><option value="secondary">secondary</option></select>
+        <div class="knowledge-coverage">
+          <div class="knowledge-coverage-bar"><span style="width: {{ profile_completeness }}%"></span></div>
+          <p>Complete the organization profile to improve generation grounding and intelligence matching.</p>
+          <button type="button" class="ws-btn ws-btn-ghost" data-knowledge-open-kind="profile" data-knowledge-open-record="">Edit organization profile</button>
         </div>
-        <div class="field"><label>Sort order</label><input type="number" id="pillar-sort" value="0"></div>
-        <div class="field"><label class="checkbox-row"><input type="checkbox" id="pillar-active" checked> Active</label></div>
-        <div class="field field-full"><label>Description</label><textarea id="pillar-description"></textarea></div>
-      </div>
-      <div class="form-actions">
-        <button class="btn" style="background:#059669;" onclick="savePillar()">Save pillar</button>
-        <button class="btn" style="background:#4b5563;" onclick="resetPillar()">Clear</button>
-      </div>
-    </div>
-    <div class="kb-card">
-      <h3>Saved pillars</h3>
-      <table class="data-table">
-        <thead><tr><th>Name</th><th>Type</th><th>Order</th><th>Active</th><th>Actions</th></tr></thead>
-        <tbody>
-          {% for p in pillars %}
-          <tr>
-            <td><strong>{{ p.name }}</strong>{% if p.description %}<br><span class="muted">{{ p.description[:120] }}</span>{% endif %}</td>
-            <td>{{ p.pillar_type }}</td>
-            <td>{{ p.sort_order }}</td>
-            <td><span class="pill {{ 'green' if p.active else 'red' }}">{{ 'active' if p.active else 'paused' }}</span></td>
-            <td><div class="row-actions">
-              <button class="btn btn-sm" onclick="editPillar({{ p.id }})">Edit</button>
-              <button class="btn btn-sm" style="background:#7f1d1d;" onclick="deletePillar({{ p.id }})">Delete</button>
-            </div></td>
-          </tr>
-          {% else %}
-          <tr><td colspan="5" class="muted">No pillars yet.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
+      </section>
 
-  <!-- ================= DOCUMENTS ================= -->
-  <div id="tab-documents" class="tab-panel">
-    <div class="kb-card">
-      <h3>Upload document</h3>
-      <div class="kb-sub">PDF, DOCX, TXT or MD. Text is extracted and used as source material.</div>
-      <div class="field-grid">
-        <div class="field field-full"><input type="file" id="doc-file" accept=".pdf,.docx,.txt,.md"></div>
-      </div>
-      <div class="form-actions">
-        <button class="btn" style="background:#059669;" onclick="uploadDocument()">Upload</button>
-      </div>
-    </div>
-    <div class="kb-card">
-      <h3>Saved documents</h3>
-      <table class="data-table">
-        <thead><tr><th>File</th><th>Type</th><th>Size</th><th>Extraction</th><th>Actions</th></tr></thead>
-        <tbody>
-          {% for d in documents %}
-          <tr>
-            <td><strong>{{ d.original_filename or d.filename }}</strong><br><span class="muted">{{ d.created_at }}</span></td>
-            <td>{{ d.file_type }}</td>
-            <td class="muted">{{ ((d.file_size or 0) / 1024) | round(1) }} KB</td>
-            <td><span class="pill {{ 'green' if d.extraction_status == 'done' else ('red' if d.extraction_status == 'error' else 'amber') }}">{{ d.extraction_status }}</span></td>
-            <td><div class="row-actions">
-              <button class="btn btn-sm" onclick="viewDocument({{ d.id }})">View text</button>
-              <button class="btn btn-sm" style="background:#1f3a5f;" onclick="reprocessDocument({{ d.id }})">Reprocess</button>
-              <button class="btn btn-sm" style="background:#7f1d1d;" onclick="deleteDocument({{ d.id }})">Delete</button>
-            </div></td>
-          </tr>
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-eyebrow">Recent</span><h2>Updates</h2></div>
+        </div>
+        <div class="knowledge-recent-list">
+          {% for item in knowledge_items[:5] %}
+          <button type="button" class="knowledge-recent-item" data-knowledge-recent="{{ item.id }}">
+            <span class="knowledge-recent-dot kind-{{ item.kind }}"></span>
+            <span><strong>{{ item.title }}</strong><small>{{ item.category }} · {{ item.updated_at[:10] if item.updated_at else 'No date' }}</small></span>
+          </button>
           {% else %}
-          <tr><td colspan="5" class="muted">No documents yet.</td></tr>
+          <p class="ws-empty-copy">No knowledge records yet.</p>
           {% endfor %}
-        </tbody>
-      </table>
+        </div>
+      </section>
+
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-eyebrow">Sources</span><h2>Connections</h2></div>
+        </div>
+        <div class="knowledge-source-list">
+          {% for source in social %}
+          <div class="knowledge-source-row">
+            <span class="knowledge-source-mark">{{ source.platform[:2]|upper }}</span>
+            <div><strong>{{ source.platform }}</strong><small>{{ source.verification_status|replace('_', ' ') }}</small></div>
+            <span class="ws-status {{ 'level-green' if source.verification_status in ('verified', 'inspectable') else 'level-muted' }}">{{ 'Connected' if source.verification_status in ('verified', 'inspectable') else 'Unverified' }}</span>
+          </div>
+          {% else %}
+          <p class="ws-empty-copy">No social profiles configured.</p>
+          {% endfor %}
+        </div>
+        <button type="button" class="ws-btn ws-btn-ghost knowledge-side-action" id="knowledge-side-add-source">Add source</button>
+      </section>
+    </aside>
+  </div>
+</div>
+
+<div id="knowledge-add-modal" class="ws-modal" role="dialog" aria-modal="true" aria-labelledby="knowledge-add-title">
+  <div class="ws-modal-backdrop" data-knowledge-modal-close></div>
+  <div class="ws-modal-panel">
+    <div class="ws-drawer-head">
+      <div><span class="ws-eyebrow">New record</span><h2 id="knowledge-add-title">Add knowledge</h2></div>
+      <button type="button" class="ws-icon-btn" data-knowledge-modal-close aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="ws-modal-body">
+      <p class="ws-modal-lead">Choose the type of knowledge you want to add. Each type is saved to the existing organization knowledge model.</p>
+      <div class="knowledge-add-grid">
+        <button type="button" class="knowledge-add-option" data-knowledge-add-kind="document"><span>Document</span><small>Upload PDF, DOCX, TXT, CSV, XLSX or MD</small></button>
+        <button type="button" class="knowledge-add-option" data-knowledge-add-kind="profile"><span>Organization profile</span><small>Identity, positioning, audience and brand</small></button>
+        <button type="button" class="knowledge-add-option" data-knowledge-add-kind="context"><span>Context entry</span><small>Campaigns, launches, events and constraints</small></button>
+        <button type="button" class="knowledge-add-option" data-knowledge-add-kind="activity"><span>Activity</span><small>Company launches, events and milestones</small></button>
+        <button type="button" class="knowledge-add-option" data-knowledge-add-kind="pillar"><span>Content pillar</span><small>Recurring themes for content planning</small></button>
+        <button type="button" class="knowledge-add-option" data-knowledge-add-kind="watch"><span>Watch topic</span><small>Signals for intelligence collection</small></button>
+        <button type="button" class="knowledge-add-option" data-knowledge-add-kind="social"><span>Social source</span><small>Official social profile used for verification</small></button>
+      </div>
     </div>
   </div>
 </div>
 
-<!-- Document viewer modal -->
-<div id="doc-modal" class="modal" style="display:none;">
-  <div class="modal-backdrop" onclick="closeDocModal()"></div>
-  <div class="modal-panel" style="width:720px;">
-    <div class="modal-header">
-      <h3 id="doc-modal-title" style="margin:0;font-size:1.05rem;">Document</h3>
-      <button class="btn btn-sm" style="background:#4b5563;" onclick="closeDocModal()">×</button>
+<div id="knowledge-upload-drawer" class="ws-drawer" role="dialog" aria-modal="true" aria-labelledby="knowledge-upload-title">
+  <div class="ws-drawer-backdrop" data-knowledge-upload-close></div>
+  <div class="ws-drawer-panel">
+    <div class="ws-drawer-head">
+      <div><span class="ws-eyebrow">Document ingest</span><h2 id="knowledge-upload-title">Upload documents</h2></div>
+      <button type="button" class="ws-icon-btn" data-knowledge-upload-close aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
     </div>
-    <div class="modal-body">
-      <div id="doc-modal-meta" class="muted" style="font-size:0.78rem;margin-bottom:0.5rem;"></div>
-      <div id="doc-modal-text" class="doc-view-text">Loading...</div>
+    <div class="ws-drawer-body">
+      <form id="knowledge-upload-form" class="knowledge-upload-form">
+        <input type="file" id="knowledge-file" accept=".pdf,.docx,.txt,.csv,.xlsx,.md" hidden>
+        <label class="knowledge-dropzone" id="knowledge-dropzone" for="knowledge-file">
+          <span class="knowledge-dropzone-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M5 20h14"/></svg>
+          </span>
+          <strong>Drop a document here or browse files</strong>
+          <small>PDF, DOCX, TXT, CSV, XLSX, MD · up to 16 MB</small>
+          <span class="knowledge-file-name" id="knowledge-file-name">No file selected</span>
+        </label>
+        <div class="knowledge-form-grid">
+          <label class="ws-field"><span>Title <small>optional</small></span><input type="text" id="knowledge-upload-title" placeholder="Use the file name if empty"></label>
+          <label class="ws-field"><span>Category</span>
+            <select id="knowledge-upload-category">
+              {% for category in document_categories %}
+              <option value="{{ category }}">{{ category }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="ws-field knowledge-field-full"><span>Description</span><textarea id="knowledge-upload-description" rows="3" placeholder="What this document contains and how it should be used"></textarea></label>
+          <label class="ws-field"><span>Tags <small>comma separated</small></span><input type="text" id="knowledge-upload-tags" placeholder="research, brand, launch"></label>
+          <label class="ws-field"><span>Source name <small>optional</small></span><input type="text" id="knowledge-upload-source-name" placeholder="Research team, client, report"></label>
+          <label class="ws-field knowledge-field-full"><span>Source URL <small>optional</small></span><input type="url" id="knowledge-upload-source-url" placeholder="https://…"></label>
+        </div>
+        <div class="knowledge-upload-progress" id="knowledge-upload-progress" hidden>
+          <div><span id="knowledge-upload-state">Uploading…</span><strong id="knowledge-upload-percent">0%</strong></div>
+          <div class="knowledge-progress-track"><span id="knowledge-upload-bar"></span></div>
+        </div>
+        <p class="ws-form-error" id="knowledge-upload-error"></p>
+      </form>
     </div>
-    <div class="modal-actions">
-      <button class="btn" style="background:#4b5563;" onclick="closeDocModal()">Close</button>
+    <div class="ws-drawer-foot">
+      <button type="button" class="ws-btn ws-btn-ghost" data-knowledge-upload-close>Cancel</button>
+      <button type="button" class="ws-btn ws-btn-primary" id="knowledge-upload-submit">Upload and process</button>
     </div>
   </div>
 </div>
+
+<div id="knowledge-doc-drawer" class="ws-drawer" role="dialog" aria-modal="true" aria-labelledby="knowledge-doc-title">
+  <div class="ws-drawer-backdrop" data-knowledge-doc-close></div>
+  <div class="ws-drawer-panel ws-drawer-wide">
+    <div class="ws-drawer-head">
+      <div><span class="ws-eyebrow">Document</span><h2 id="knowledge-doc-title">Document</h2></div>
+      <button type="button" class="ws-icon-btn" data-knowledge-doc-close aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="ws-drawer-body" id="knowledge-doc-body"></div>
+    <div class="ws-drawer-foot">
+      <button type="button" class="ws-btn ws-btn-danger-ghost" id="knowledge-doc-delete">Delete</button>
+      <div class="ws-drawer-secondary">
+        <a class="ws-btn ws-btn-ghost" id="knowledge-doc-download" href="#" hidden>Download</a>
+        <button type="button" class="ws-btn" id="knowledge-doc-reprocess">Reprocess</button>
+        <button type="button" class="ws-btn ws-btn-primary" id="knowledge-doc-edit">Edit metadata</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="knowledge-record-drawer" class="ws-drawer" role="dialog" aria-modal="true" aria-labelledby="knowledge-record-title">
+  <div class="ws-drawer-backdrop" data-knowledge-record-close></div>
+  <div class="ws-drawer-panel">
+    <div class="ws-drawer-head">
+      <div><span class="ws-eyebrow" id="knowledge-record-type">Knowledge record</span><h2 id="knowledge-record-title">Edit record</h2></div>
+      <button type="button" class="ws-icon-btn" data-knowledge-record-close aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="ws-drawer-body">
+      <form id="knowledge-record-form" class="knowledge-record-form"></form>
+      <p class="ws-form-error" id="knowledge-record-error"></p>
+    </div>
+    <div class="ws-drawer-foot">
+      <button type="button" class="ws-btn ws-btn-ghost" data-knowledge-record-close>Cancel</button>
+      <button type="button" class="ws-btn ws-btn-primary" id="knowledge-record-save">Save record</button>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="knowledge-replace-file" accept=".pdf,.docx,.txt,.csv,.xlsx,.md" hidden>
 {% endblock %}
 
 {% block scripts %}
-<script>
-const ORG_ID = {{ org_id }};
-const CONTEXT_DATA = {{ context | tojson }};
-const ACTIVITY_DATA = {{ activities | tojson }};
-const SOCIAL_DATA = {{ social | tojson }};
-const WATCH_DATA = {{ watch | tojson }};
-const PILLAR_DATA = {{ pillars | tojson }};
-
-function showTab(name, btn) {
-  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-  const panel = document.getElementById('tab-' + name);
-  if (panel) panel.classList.add('active');
-  if (btn) btn.classList.add('active');
-}
-
-function kbMsg(message, ok) {
-  const el = document.getElementById('kb-msg');
-  el.textContent = message;
-  el.style.display = 'block';
-  el.style.background = ok ? '#14532d' : '#3f1212';
-  el.style.color = ok ? '#86efac' : '#fca5a5';
-  clearTimeout(kbMsg._t);
-  kbMsg._t = setTimeout(() => { el.style.display = 'none'; }, 4000);
-}
-
-function api(url, method, body) {
-  return fetch(url, {
-    method: method || 'GET',
-    headers: body ? {'Content-Type': 'application/json'} : {},
-    body: body ? JSON.stringify(body) : undefined,
-  }).then(async r => {
-    let data = {};
-    try { data = await r.json(); } catch (e) {}
-    if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
-    return data;
-  });
-}
-
-function val(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; }
-function checked(id) { const el = document.getElementById(id); return !!(el && el.checked); }
-function setVal(id, v) { const el = document.getElementById(id); if (el) el.value = v == null ? '' : v; }
-function setChecked(id, v) { const el = document.getElementById(id); if (el) el.checked = !!v; }
-
-/* ---------- Profile ---------- */
-function saveProfile() {
-  const body = {};
-  document.querySelectorAll('[data-profile-field]').forEach(el => { body[el.dataset.profileField] = el.value; });
-  api('/api/orgs/' + ORG_ID + '/profile', 'POST', body)
-    .then(() => kbMsg('Company profile saved.', true))
-    .catch(e => kbMsg('Save failed: ' + e.message, false));
-}
-
-/* ---------- Context ---------- */
-function saveContext() {
-  const id = val('context-id');
-  const body = {
-    title: val('context-title'),
-    category: val('context-category'),
-    start_date: val('context-start'),
-    end_date: val('context-end'),
-    status: val('context-status'),
-    priority: val('context-priority'),
-    source: val('context-source'),
-    description: val('context-description'),
-    notes: val('context-notes'),
-  };
-  if (!body.title) { kbMsg('Title is required.', false); return; }
-  const req = id ? api('/api/context/' + id, 'PUT', body) : api('/api/orgs/' + ORG_ID + '/context', 'POST', body);
-  req.then(() => { kbMsg('Context saved.', true); setTimeout(() => location.reload(), 500); })
-    .catch(e => kbMsg('Save failed: ' + e.message, false));
-}
-function editContext(id) {
-  const row = CONTEXT_DATA.find(x => x.id === id);
-  if (!row) return;
-  setVal('context-id', row.id);
-  setVal('context-title', row.title);
-  setVal('context-category', row.category);
-  setVal('context-start', row.start_date);
-  setVal('context-end', row.end_date);
-  setVal('context-status', row.status);
-  setVal('context-priority', row.priority);
-  setVal('context-source', row.source);
-  setVal('context-description', row.description);
-  setVal('context-notes', row.notes);
-  document.getElementById('context-form-title').textContent = 'Edit context';
-  document.getElementById('tab-context').scrollIntoView({behavior: 'smooth'});
-}
-function resetContext() {
-  ['context-id','context-title','context-category','context-start','context-end','context-source','context-description','context-notes'].forEach(id => setVal(id, ''));
-  setVal('context-status', 'active'); setVal('context-priority', 'medium');
-  document.getElementById('context-form-title').textContent = 'Add context';
-}
-function deleteContext(id) {
-  if (!confirm('Delete this context entry?')) return;
-  api('/api/context/' + id, 'DELETE').then(() => location.reload()).catch(e => kbMsg('Delete failed: ' + e.message, false));
-}
-
-/* ---------- Activities ---------- */
-function saveActivity() {
-  const id = val('activity-id');
-  const body = {
-    title: val('activity-title'), activity_type: val('activity-type'),
-    start_date: val('activity-start'), end_date: val('activity-end'),
-    priority: val('activity-priority'), status: val('activity-status'),
-    source: val('activity-source'), verification_status: val('activity-verification'),
-    content_relevance: val('activity-relevance'), description: val('activity-description'),
-    shareable: checked('activity-shareable'), requires_approval: checked('activity-approval'),
-  };
-  if (!body.title) { kbMsg('Title is required.', false); return; }
-  const req = id ? api('/api/activities/' + id, 'PUT', body) : api('/api/orgs/' + ORG_ID + '/activities', 'POST', body);
-  req.then(() => { kbMsg('Activity saved.', true); setTimeout(() => location.reload(), 500); })
-    .catch(e => kbMsg('Save failed: ' + e.message, false));
-}
-function editActivity(id) {
-  const row = ACTIVITY_DATA.find(x => x.id === id);
-  if (!row) return;
-  setVal('activity-id', row.id);
-  setVal('activity-title', row.title);
-  setVal('activity-type', row.activity_type);
-  setVal('activity-start', row.start_date);
-  setVal('activity-end', row.end_date);
-  setVal('activity-priority', row.priority);
-  setVal('activity-status', row.status);
-  setVal('activity-source', row.source);
-  setVal('activity-verification', row.verification_status);
-  setVal('activity-relevance', row.content_relevance);
-  setVal('activity-description', row.description);
-  setChecked('activity-shareable', row.shareable);
-  setChecked('activity-approval', row.requires_approval);
-  document.getElementById('activity-form-title').textContent = 'Edit activity';
-  document.getElementById('tab-activities').scrollIntoView({behavior: 'smooth'});
-}
-function resetActivity() {
-  ['activity-id','activity-title','activity-type','activity-start','activity-end','activity-source','activity-relevance','activity-description'].forEach(id => setVal(id, ''));
-  setVal('activity-priority', 'medium'); setVal('activity-status', 'upcoming'); setVal('activity-verification', 'unverified');
-  setChecked('activity-shareable', false); setChecked('activity-approval', false);
-  document.getElementById('activity-form-title').textContent = 'Add activity';
-}
-function deleteActivity(id) {
-  if (!confirm('Delete this activity?')) return;
-  api('/api/activities/' + id, 'DELETE').then(() => location.reload()).catch(e => kbMsg('Delete failed: ' + e.message, false));
-}
-
-/* ---------- Social ---------- */
-function saveSocial() {
-  const id = val('social-id');
-  const body = { platform: val('social-platform'), url: val('social-url') };
-  if (!body.platform || !body.url) { kbMsg('Platform and URL are required.', false); return; }
-  const req = id ? api('/api/social-profiles/' + id, 'PUT', body) : api('/api/orgs/' + ORG_ID + '/social-profiles', 'POST', body);
-  req.then(() => { kbMsg('Social profile saved.', true); setTimeout(() => location.reload(), 500); })
-    .catch(e => kbMsg('Save failed: ' + e.message, false));
-}
-function editSocial(id) {
-  const row = SOCIAL_DATA.find(x => x.id === id);
-  if (!row) return;
-  setVal('social-id', row.id); setVal('social-platform', row.platform); setVal('social-url', row.url);
-  document.getElementById('social-form-title').textContent = 'Edit social profile';
-  document.getElementById('tab-social').scrollIntoView({behavior: 'smooth'});
-}
-function resetSocial() {
-  setVal('social-id', ''); setVal('social-platform', ''); setVal('social-url', '');
-  document.getElementById('social-form-title').textContent = 'Add social profile';
-}
-function checkSocial(id) {
-  kbMsg('Checking profile...', true);
-  api('/api/social-profiles/' + id + '/check', 'POST')
-    .then(d => {
-      if (d.error) kbMsg('Check result: ' + d.error, false);
-      else kbMsg('Profile checked' + (d.http_status ? ' (HTTP ' + d.http_status + ')' : '') + '.', true);
-      setTimeout(() => location.reload(), 900);
-    })
-    .catch(e => kbMsg('Check failed: ' + e.message, false));
-}
-function deleteSocial(id) {
-  if (!confirm('Delete this social profile?')) return;
-  api('/api/social-profiles/' + id, 'DELETE').then(() => location.reload()).catch(e => kbMsg('Delete failed: ' + e.message, false));
-}
-
-/* ---------- Watch topics ---------- */
-function saveWatch() {
-  const id = val('watch-id');
-  const body = {
-    topic: val('watch-topic'), category: val('watch-category'),
-    keywords: val('watch-keywords'), excluded_keywords: val('watch-excluded'),
-    geographic_scope: val('watch-geo'), priority: val('watch-priority'),
-    active: checked('watch-active'),
-  };
-  if (!body.topic) { kbMsg('Topic is required.', false); return; }
-  const req = id ? api('/api/watch-topics/' + id, 'PUT', body) : api('/api/orgs/' + ORG_ID + '/watch-topics', 'POST', body);
-  req.then(() => { kbMsg('Watch topic saved.', true); setTimeout(() => location.reload(), 500); })
-    .catch(e => kbMsg('Save failed: ' + e.message, false));
-}
-function editWatch(id) {
-  const row = WATCH_DATA.find(x => x.id === id);
-  if (!row) return;
-  setVal('watch-id', row.id); setVal('watch-topic', row.topic); setVal('watch-category', row.category);
-  setVal('watch-keywords', row.keywords); setVal('watch-excluded', row.excluded_keywords);
-  setVal('watch-geo', row.geographic_scope); setVal('watch-priority', row.priority);
-  setChecked('watch-active', row.active);
-  document.getElementById('watch-form-title').textContent = 'Edit watch topic';
-  document.getElementById('tab-watch').scrollIntoView({behavior: 'smooth'});
-}
-function resetWatch() {
-  ['watch-id','watch-topic','watch-category','watch-keywords','watch-excluded'].forEach(id => setVal(id, ''));
-  setVal('watch-geo', 'global'); setVal('watch-priority', 'medium'); setChecked('watch-active', true);
-  document.getElementById('watch-form-title').textContent = 'Add watch topic';
-}
-function toggleWatch(id) {
-  const row = WATCH_DATA.find(x => x.id === id);
-  if (!row) return;
-  api('/api/watch-topics/' + id, 'PUT', { active: !row.active })
-    .then(() => location.reload())
-    .catch(e => kbMsg('Update failed: ' + e.message, false));
-}
-function deleteWatch(id) {
-  if (!confirm('Delete this watch topic?')) return;
-  api('/api/watch-topics/' + id, 'DELETE').then(() => location.reload()).catch(e => kbMsg('Delete failed: ' + e.message, false));
-}
-
-/* ---------- Pillars ---------- */
-function savePillar() {
-  const id = val('pillar-id');
-  const body = {
-    name: val('pillar-name'), description: val('pillar-description'),
-    pillar_type: val('pillar-type'), sort_order: parseInt(val('pillar-sort') || '0', 10),
-    active: checked('pillar-active'),
-  };
-  if (!body.name) { kbMsg('Name is required.', false); return; }
-  const req = id ? api('/api/pillars/' + id, 'PUT', body) : api('/api/orgs/' + ORG_ID + '/pillars', 'POST', body);
-  req.then(() => { kbMsg('Pillar saved.', true); setTimeout(() => location.reload(), 500); })
-    .catch(e => kbMsg('Save failed: ' + e.message, false));
-}
-function editPillar(id) {
-  const row = PILLAR_DATA.find(x => x.id === id);
-  if (!row) return;
-  setVal('pillar-id', row.id); setVal('pillar-name', row.name); setVal('pillar-description', row.description);
-  setVal('pillar-type', row.pillar_type); setVal('pillar-sort', row.sort_order); setChecked('pillar-active', row.active);
-  document.getElementById('pillar-form-title').textContent = 'Edit content pillar';
-  document.getElementById('tab-pillars').scrollIntoView({behavior: 'smooth'});
-}
-function resetPillar() {
-  setVal('pillar-id', ''); setVal('pillar-name', ''); setVal('pillar-description', '');
-  setVal('pillar-type', 'primary'); setVal('pillar-sort', '0'); setChecked('pillar-active', true);
-  document.getElementById('pillar-form-title').textContent = 'Add content pillar';
-}
-function deletePillar(id) {
-  if (!confirm('Delete this content pillar?')) return;
-  api('/api/pillars/' + id, 'DELETE').then(() => location.reload()).catch(e => kbMsg('Delete failed: ' + e.message, false));
-}
-
-/* ---------- Documents ---------- */
-function uploadDocument() {
-  const input = document.getElementById('doc-file');
-  if (!input.files || !input.files.length) { kbMsg('Choose a file first.', false); return; }
-  const fd = new FormData();
-  fd.append('file', input.files[0]);
-  fetch('/api/orgs/' + ORG_ID + '/documents', { method: 'POST', body: fd })
-    .then(async r => {
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
-      if (data.error) kbMsg('Uploaded, but text extraction failed: ' + data.error, false);
-      else kbMsg('Document uploaded and processed.', true);
-      setTimeout(() => location.reload(), 700);
-    })
-    .catch(e => kbMsg('Upload failed: ' + e.message, false));
-}
-function viewDocument(id) {
-  document.getElementById('doc-modal').style.display = 'block';
-  document.getElementById('doc-modal-title').textContent = 'Document';
-  document.getElementById('doc-modal-meta').textContent = '';
-  document.getElementById('doc-modal-text').textContent = 'Loading...';
-  api('/api/documents/' + id)
-    .then(data => {
-      const doc = data.document || {};
-      document.getElementById('doc-modal-title').textContent = doc.original_filename || doc.filename || 'Document';
-      document.getElementById('doc-modal-meta').textContent =
-        (doc.file_type || '') + ' · ' + (doc.extraction_status || '') + ' · ' + (doc.created_at || '');
-      document.getElementById('doc-modal-text').textContent = doc.extracted_text || '(No extracted text)';
-    })
-    .catch(e => { document.getElementById('doc-modal-text').textContent = 'Could not load document: ' + e.message; });
-}
-function closeDocModal() { document.getElementById('doc-modal').style.display = 'none'; }
-function reprocessDocument(id) {
-  api('/api/documents/' + id + '/process', 'POST')
-    .then(d => {
-      if (d.error) kbMsg('Reprocessed with error: ' + d.error, false);
-      else kbMsg('Document reprocessed.', true);
-      setTimeout(() => location.reload(), 700);
-    })
-    .catch(e => kbMsg('Reprocess failed: ' + e.message, false));
-}
-function deleteDocument(id) {
-  if (!confirm('Delete this document and its uploaded file?')) return;
-  api('/api/documents/' + id, 'DELETE')
-    .then(() => { kbMsg('Document and file deleted.', true); setTimeout(() => location.reload(), 500); })
-    .catch(e => kbMsg('Delete failed: ' + e.message, false));
-}
-</script>
+<script id="knowledge-data" type="application/json">{{ {"items": knowledge_items, "categories": knowledge_categories, "metrics": metrics, "orgId": org_id, "organizationName": current_org.name, "documentCategories": document_categories, "profile": profile, "profileCompleteness": profile_completeness, "records": {"context": context, "activities": activities, "social": social, "watch": watch, "pillars": pillars}, "activitySources": activity_sources}|tojson }}</script>
+<script src="{{ url_for('static', filename='knowledge.js') }}"></script>
 {% endblock %}

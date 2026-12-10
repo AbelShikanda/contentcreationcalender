@@ -1,5 +1,6 @@
 import sys
 import os
+import io
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -298,17 +299,95 @@ def test_metrics_filters_and_export_respect_query():
     assert "Reach" in csv_body
 
 
-def test_knowledge_page_includes_full_crud_tabs():
-    """Knowledge page exposes CRUD tabs for every knowledge section."""
+def test_knowledge_page_includes_hub_workspace():
+    """Knowledge Hub exposes library, categories, upload and drawers."""
     client = app_module.app.test_client()
     resp = client.get("/org/1/knowledge")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
     for text in (
-        "Company Profile", "Context", "Activities", "Social Profiles",
-        "Watch Topics", "Content Pillars", "Documents",
+        "Knowledge Hub",
+        "All knowledge",
+        "Organization Profile",
+        "Content Strategy",
+        "Market Research",
+        "Upload documents",
+        'id="knowledge-grid"',
+        'id="knowledge-upload-drawer"',
+        'id="knowledge-doc-drawer"',
+        "knowledge.js",
     ):
-        assert text in body, f"Missing knowledge tab: {text}"
+        assert text in body, f"Missing knowledge element: {text}"
+
+
+def test_knowledge_document_metadata_search_download_and_delete():
+    """Document upload metadata, search, download and cleanup use real records."""
+    client = app_module.app.test_client()
+    token = "uniqueknowledgecdptoken"
+    resp = client.post(
+        "/api/orgs/1/documents",
+        data={
+            "file": (io.BytesIO(("Knowledge upload body " + token).encode("utf-8")), "knowledge_test.txt"),
+            "title": "Knowledge Test Document",
+            "description": "Temporary document for the regression suite.",
+            "category": "Market Research",
+            "tags": "alpha,beta",
+            "source_name": "Regression source",
+        },
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    payload = resp.get_json()
+    doc_id = payload["id"]
+    try:
+        assert payload["document"]["title"] == "Knowledge Test Document"
+        assert payload["document"]["category"] == "Market Research"
+        assert payload["document"]["extraction_status"] == "done"
+
+        updated = client.post(
+            f"/api/documents/{doc_id}",
+            json={"description": "Updated metadata", "tags": "gamma", "source_url": "https://example.com/source"},
+        )
+        assert updated.status_code == 200
+        assert updated.get_json()["document"]["description"] == "Updated metadata"
+
+        search = client.get(f"/api/orgs/1/documents/search?q={token}")
+        assert search.status_code == 200
+        results = search.get_json()["documents"]
+        assert any(row["id"] == doc_id for row in results)
+        assert any(token in (row.get("match_snippet") or "") for row in results)
+
+        download = client.get(f"/api/documents/{doc_id}/download")
+        assert download.status_code == 200
+        assert token.encode("utf-8") in download.data
+    finally:
+        client.delete(f"/api/documents/{doc_id}")
+
+
+def test_profile_partial_update_preserves_existing_fields():
+    """Partial profile saves from Settings should not clear unrelated knowledge."""
+    client = app_module.app.test_client()
+    before = client.get("/api/orgs/1/profile").get_json()["profile"]
+    original_email = before.get("contact_email", "")
+    original_industry = before.get("industry", "")
+    saved = client.post("/api/orgs/1/profile", json={"contact_email": "qa@example.com"})
+    assert saved.status_code == 200
+    after = client.get("/api/orgs/1/profile").get_json()["profile"]
+    assert after["contact_email"] == "qa@example.com"
+    assert after["industry"] == original_industry
+    client.post("/api/orgs/1/profile", json={"contact_email": original_email})
+
+
+def test_organization_export_preserves_org_scope():
+    """Settings export should return only the selected organization's data."""
+    client = app_module.app.test_client()
+    resp = client.get("/api/orgs/1/export")
+    assert resp.status_code == 200
+    assert "application/json" in resp.headers["Content-Type"]
+    payload = resp.get_json()
+    assert payload["organization"]["id"] == 1
+    assert all(row["org_id"] == 1 for row in payload["tasks"])
+    assert all(row["org_id"] == 1 for row in payload["platforms"])
 
 
 def test_dashboard_page_loads():
@@ -476,12 +555,24 @@ def test_calendar_contains_premium_editor_drawer():
 
 
 def test_settings_page_loads():
-    """Settings page should show organization, generation and danger sections."""
+    """Settings page should expose supported configuration sections."""
     client = app_module.app.test_client()
     resp = client.get("/org/1/settings")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
-    for text in ("Settings", "Organization", "Generation settings", "Danger zone"):
+    for text in (
+        "Settings",
+        "Organization profile",
+        "Brand identity",
+        "Content strategy",
+        "Integrations",
+        "AI configuration",
+        "Scheduling preferences",
+        "Security &amp; data",
+        "Activity",
+        'id="settings-savebar"',
+        "settings.js",
+    ):
         assert text in body, f"Missing settings section: {text}"
 
 

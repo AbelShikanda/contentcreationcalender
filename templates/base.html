@@ -20,7 +20,7 @@
   'platforms': 'Platforms',
   'metrics': 'Metrics',
   'intelligence': 'Intelligence',
-  'knowledge': 'Knowledge Base',
+  'knowledge': 'Knowledge Hub',
   'settings_page': 'Settings'
 } %}
 <div class="app-shell">
@@ -73,7 +73,7 @@
       </a>
       <a href="{{ url_for('knowledge', org_id=org_id) }}" class="side-link {% if request.endpoint=='knowledge' %}active{% endif %}" aria-current="{{ 'page' if request.endpoint=='knowledge' else 'false' }}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
-        <span>Knowledge</span>
+        <span>Knowledge Hub</span>
       </a>
       <a href="{{ url_for('settings_page', org_id=org_id) }}" class="side-link {% if request.endpoint=='settings_page' %}active{% endif %}" aria-current="{{ 'page' if request.endpoint=='settings_page' else 'false' }}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9c.2.6.7 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>

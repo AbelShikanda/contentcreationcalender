@@ -11,7 +11,7 @@ import secrets
 import socket
 from calendar import month_name, monthcalendar
 from datetime import date, datetime, timedelta
-from flask import Flask, Response, render_template, request, jsonify, redirect, url_for, g, session
+from flask import Flask, Response, render_template, request, jsonify, redirect, url_for, g, session, send_file
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
@@ -275,6 +275,21 @@ def init_db():
         ("organization_activity_matches", "reviewed_at", "TEXT DEFAULT ''"),
         ("organization_activity_matches", "content_idea_id", "INTEGER"),
         ("content_idea_usage", "task_id", "INTEGER"),
+        ("company_profiles", "operating_region", "TEXT DEFAULT ''"),
+        ("company_profiles", "contact_email", "TEXT DEFAULT ''"),
+        ("company_profiles", "contact_phone", "TEXT DEFAULT ''"),
+        ("company_profiles", "brand_primary_color", "TEXT DEFAULT ''"),
+        ("company_profiles", "brand_secondary_color", "TEXT DEFAULT ''"),
+        ("company_profiles", "brand_accent_color", "TEXT DEFAULT ''"),
+        ("company_profiles", "preferred_terminology", "TEXT DEFAULT ''"),
+        ("company_profiles", "brand_guidelines", "TEXT DEFAULT ''"),
+        ("company_profiles", "brand_logo_url", "TEXT DEFAULT ''"),
+        ("company_documents", "title", "TEXT DEFAULT ''"),
+        ("company_documents", "description", "TEXT DEFAULT ''"),
+        ("company_documents", "category", "TEXT DEFAULT 'Custom Knowledge'"),
+        ("company_documents", "tags", "TEXT DEFAULT ''"),
+        ("company_documents", "source_name", "TEXT DEFAULT ''"),
+        ("company_documents", "source_url", "TEXT DEFAULT ''"),
     ]:
         add_column(table, column, decl)
     db.execute(
@@ -314,6 +329,15 @@ def init_db():
             industry_keywords TEXT,
             keywords_to_avoid TEXT,
             preferred_language TEXT DEFAULT 'en',
+            operating_region TEXT DEFAULT '',
+            contact_email TEXT DEFAULT '',
+            contact_phone TEXT DEFAULT '',
+            brand_primary_color TEXT DEFAULT '',
+            brand_secondary_color TEXT DEFAULT '',
+            brand_accent_color TEXT DEFAULT '',
+            preferred_terminology TEXT DEFAULT '',
+            brand_guidelines TEXT DEFAULT '',
+            brand_logo_url TEXT DEFAULT '',
             notes TEXT,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -370,6 +394,12 @@ def init_db():
             extracted_text TEXT,
             extraction_status TEXT DEFAULT 'pending',
             extraction_error TEXT,
+            title TEXT DEFAULT '',
+            description TEXT DEFAULT '',
+            category TEXT DEFAULT 'Custom Knowledge',
+            tags TEXT DEFAULT '',
+            source_name TEXT DEFAULT '',
+            source_url TEXT DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (org_id) REFERENCES organizations(id)
@@ -864,6 +894,15 @@ def _pretty_timestamp(value):
         return parsed.strftime("%b %d, %H:%M")
     except (TypeError, ValueError):
         return text[:16]
+
+
+def _format_bytes(value):
+    size = float(value or 0)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024
+    return f"{size:.1f} GB"
 
 
 def _date_series(start_d, end_d):
@@ -3392,9 +3431,13 @@ def api_save_profile(org_id):
         "website", "products", "services", "target_audience", "customer_demographics",
         "unique_selling_points", "brand_positioning", "brand_voice", "communication_style",
         "marketing_objectives", "business_objectives", "competitors", "industry_keywords",
-        "keywords_to_avoid", "preferred_language", "notes",
+        "keywords_to_avoid", "preferred_language", "operating_region", "contact_email",
+        "contact_phone", "brand_primary_color", "brand_secondary_color", "brand_accent_color",
+        "preferred_terminology", "brand_guidelines", "brand_logo_url", "notes",
     ]
-    updates = {f: data.get(f, "") for f in fields}
+    updates = {f: data[f] for f in fields if f in data}
+    if not updates:
+        return jsonify({"error": "no fields"}), 400
     updates["updated_at"] = datetime.utcnow().isoformat()
     existing = db.execute("SELECT id FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
     if existing:
@@ -3725,6 +3768,31 @@ def api_delete_social_profile(profile_id):
 
 
 # ---------- Documents ----------
+def _serialize_document(row, include_text=False):
+    doc = dict(row)
+    doc.pop("file_path", None)
+    doc.pop("org_id", None)
+    doc["title"] = doc.get("title") or doc.get("original_filename") or doc.get("filename") or "Untitled document"
+    doc["category"] = doc.get("category") or "Custom Knowledge"
+    doc["tags"] = doc.get("tags") or ""
+    doc["description"] = doc.get("description") or ""
+    doc["source_name"] = doc.get("source_name") or ""
+    doc["source_url"] = doc.get("source_url") or ""
+    if not include_text:
+        doc.pop("extracted_text", None)
+    return doc
+
+
+def _doc_select_sql(include_text=False):
+    text_column = "extracted_text" if include_text else "substr(COALESCE(extracted_text, ''), 1, 260) AS text_preview"
+    return f"""
+        SELECT id, org_id, filename, original_filename, file_type, file_size,
+               extraction_status, extraction_error, title, description, category, tags,
+               source_name, source_url, created_at, updated_at, {text_column}
+        FROM company_documents
+    """
+
+
 @app.route("/api/orgs/<int:org_id>/documents", methods=["GET"])
 def api_list_documents(org_id):
     err = _org_or_404(org_id)
@@ -3732,10 +3800,49 @@ def api_list_documents(org_id):
         return err
     db = get_db()
     rows = db.execute(
-        "SELECT id, filename, original_filename, file_type, file_size, extraction_status, created_at FROM company_documents WHERE org_id = ? ORDER BY created_at DESC",
+        _doc_select_sql() + " WHERE org_id = ? ORDER BY updated_at DESC, created_at DESC",
         (org_id,),
     ).fetchall()
-    return jsonify({"ok": True, "documents": [dict(r) for r in rows]})
+    return jsonify({"ok": True, "documents": [_serialize_document(r) for r in rows]})
+
+
+@app.route("/api/orgs/<int:org_id>/documents/search", methods=["GET"])
+def api_search_documents(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    query = (request.args.get("q") or "").strip()
+    if len(query) < 2:
+        return jsonify({"ok": True, "documents": [], "query": query})
+    like = f"%{query}%"
+    db = get_db()
+    rows = db.execute(
+        _doc_select_sql(include_text=True)
+        + """
+        WHERE org_id = ? AND (
+            COALESCE(title, '') LIKE ? OR COALESCE(original_filename, '') LIKE ?
+            OR COALESCE(description, '') LIKE ? OR COALESCE(category, '') LIKE ?
+            OR COALESCE(tags, '') LIKE ? OR COALESCE(source_name, '') LIKE ?
+            OR COALESCE(extracted_text, '') LIKE ?
+        )
+        ORDER BY updated_at DESC LIMIT 50
+        """,
+        (org_id, like, like, like, like, like, like, like),
+    ).fetchall()
+    results = []
+    needle = query.lower()
+    for row in rows:
+        doc = _serialize_document(row, include_text=False)
+        text = row["extracted_text"] or ""
+        lower = text.lower()
+        idx = lower.find(needle)
+        if idx >= 0:
+            start = max(0, idx - 90)
+            end = min(len(text), idx + len(query) + 170)
+            snippet = ("…" if start else "") + text[start:end].replace("\n", " ").strip() + ("…" if end < len(text) else "")
+            doc["match_snippet"] = snippet
+        results.append(doc)
+    return jsonify({"ok": True, "documents": results, "query": query})
 
 
 @app.route("/api/orgs/<int:org_id>/documents", methods=["POST"])
@@ -3761,13 +3868,23 @@ def api_upload_document(org_id):
     cur = db.execute(
         """
         INSERT INTO company_documents
-        (org_id, filename, original_filename, file_path, file_type, file_size, extraction_status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+        (org_id, filename, original_filename, file_path, file_type, file_size,
+         extraction_status, title, description, category, tags, source_name, source_url,
+         created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (org_id, safe_name, file.filename, file_path, file_type, file_size, now, now),
+        (
+            org_id, safe_name, file.filename, file_path, file_type, file_size,
+            (request.form.get("title") or "").strip(),
+            (request.form.get("description") or "").strip(),
+            (request.form.get("category") or "Custom Knowledge").strip() or "Custom Knowledge",
+            (request.form.get("tags") or "").strip(),
+            (request.form.get("source_name") or "").strip(),
+            (request.form.get("source_url") or "").strip(),
+            now, now,
+        ),
     )
     doc_id = cur.lastrowid
-    # Extract text
     text, error = extract_document_text(file_path, file_type)
     if error:
         db.execute(
@@ -3776,11 +3893,18 @@ def api_upload_document(org_id):
         )
     else:
         db.execute(
-            "UPDATE company_documents SET extracted_text = ?, extraction_status = 'done', updated_at = ? WHERE id = ?",
+            "UPDATE company_documents SET extracted_text = ?, extraction_status = 'done', extraction_error = '', updated_at = ? WHERE id = ?",
             (text, now, doc_id),
         )
     db.commit()
-    return jsonify({"ok": True, "id": doc_id, "extraction_status": "done" if not error else "error", "error": error})
+    row = db.execute(_doc_select_sql() + " WHERE id = ?", (doc_id,)).fetchone()
+    return jsonify({
+        "ok": True,
+        "id": doc_id,
+        "extraction_status": "done" if not error else "error",
+        "error": error,
+        "document": _serialize_document(row) if row else None,
+    })
 
 
 @app.route("/api/documents/<int:doc_id>/process", methods=["POST"])
@@ -3812,11 +3936,7 @@ def api_reprocess_document(doc_id):
 def api_get_document(doc_id):
     db = get_db()
     row = db.execute(
-        """
-        SELECT id, org_id, filename, original_filename, file_type, file_size,
-               extracted_text, extraction_status, extraction_error, created_at, updated_at
-        FROM company_documents WHERE id = ?
-        """,
+        _doc_select_sql(include_text=True) + " WHERE id = ?",
         (doc_id,),
     ).fetchone()
     if not row:
@@ -3824,9 +3944,111 @@ def api_get_document(doc_id):
     err = require_org_access(row["org_id"])
     if err:
         return err
-    payload = dict(row)
-    payload.pop("org_id", None)
-    return jsonify({"ok": True, "document": payload})
+    return jsonify({"ok": True, "document": _serialize_document(row, include_text=True)})
+
+
+@app.route("/api/documents/<int:doc_id>", methods=["POST"])
+def api_update_document(doc_id):
+    db = get_db()
+    row = db.execute("SELECT org_id FROM company_documents WHERE id = ?", (doc_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    fields = ["title", "description", "category", "tags", "source_name", "source_url"]
+    updates = {field: data[field] for field in fields if field in data}
+    if not updates:
+        return jsonify({"error": "no fields"}), 400
+    if not str(updates.get("category") or "").strip() and "category" in updates:
+        updates["category"] = "Custom Knowledge"
+    updates["updated_at"] = datetime.utcnow().isoformat()
+    set_clause = ", ".join(f"{key} = ?" for key in updates)
+    db.execute(
+        f"UPDATE company_documents SET {set_clause} WHERE id = ?",
+        list(updates.values()) + [doc_id],
+    )
+    db.commit()
+    saved = db.execute(_doc_select_sql() + " WHERE id = ?", (doc_id,)).fetchone()
+    return jsonify({"ok": True, "document": _serialize_document(saved) if saved else None})
+
+
+@app.route("/api/documents/<int:doc_id>/replace", methods=["POST"])
+def api_replace_document(doc_id):
+    db = get_db()
+    row = db.execute(
+        "SELECT org_id, file_path FROM company_documents WHERE id = ?", (doc_id,)
+    ).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    if "file" not in request.files:
+        return jsonify({"error": "no file provided"}), 400
+    file = request.files["file"]
+    if file.filename == "":
+        return jsonify({"error": "no file selected"}), 400
+    if not allowed_file(file.filename):
+        return jsonify({"error": "file type not allowed"}), 400
+    filename = secure_filename(file.filename)
+    file_type = filename.rsplit(".", 1)[1].lower()
+    safe_name = f"{row['org_id']}_{datetime.utcnow().strftime('%Y%m%d%H%M%S')}_{filename}"
+    file_path = os.path.join(app.config["UPLOAD_FOLDER"], safe_name)
+    file.save(file_path)
+    file_size = os.path.getsize(file_path)
+    text, error = extract_document_text(file_path, file_type)
+    now = datetime.utcnow().isoformat()
+    old_path = row["file_path"]
+    db.execute(
+        """
+        UPDATE company_documents
+        SET filename = ?, original_filename = ?, file_path = ?, file_type = ?, file_size = ?,
+            extracted_text = ?, extraction_status = ?, extraction_error = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (
+            safe_name, file.filename, file_path, file_type, file_size,
+            text if not error else "", "error" if error else "done",
+            (error or "")[:500], now, doc_id,
+        ),
+    )
+    db.commit()
+    if old_path and old_path != file_path:
+        try:
+            if os.path.exists(old_path):
+                os.remove(old_path)
+        except OSError:
+            pass
+    saved = db.execute(_doc_select_sql() + " WHERE id = ?", (doc_id,)).fetchone()
+    return jsonify({
+        "ok": True,
+        "extraction_status": "error" if error else "done",
+        "error": error,
+        "document": _serialize_document(saved) if saved else None,
+    })
+
+
+@app.route("/api/documents/<int:doc_id>/download", methods=["GET"])
+def api_download_document(doc_id):
+    db = get_db()
+    row = db.execute(
+        "SELECT org_id, file_path, original_filename, filename FROM company_documents WHERE id = ?",
+        (doc_id,),
+    ).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    if not row["file_path"] or not os.path.exists(row["file_path"]):
+        return jsonify({"error": "file is no longer available"}), 404
+    return send_file(
+        row["file_path"],
+        as_attachment=True,
+        download_name=row["original_filename"] or row["filename"] or "document",
+    )
 
 
 @app.route("/api/documents/<int:doc_id>", methods=["DELETE"])
@@ -3872,7 +4094,8 @@ def api_create_pillar(org_id):
     name = (data.get("name") or "").strip()
     if not name:
         return jsonify({"error": "name required"}), 400
-    db.execute(
+    now = datetime.utcnow().isoformat()
+    cur = db.execute(
         """
         INSERT INTO company_content_pillars
         (org_id, name, description, pillar_type, active, sort_order, created_at, updated_at)
@@ -3881,12 +4104,23 @@ def api_create_pillar(org_id):
         (
             org_id, name, data.get("description", ""), data.get("pillar_type", "primary"),
             0 if data.get("active") is False else 1,
-            data.get("sort_order", 0),
-            datetime.utcnow().isoformat(), datetime.utcnow().isoformat(),
+            data.get("sort_order", 0), now, now,
         ),
     )
     db.commit()
-    return jsonify({"ok": True})
+    pillar_id = cur.lastrowid
+    return jsonify({
+        "ok": True,
+        "id": pillar_id,
+        "pillar": {
+            "id": pillar_id,
+            "name": name,
+            "description": data.get("description", ""),
+            "pillar_type": data.get("pillar_type", "primary"),
+            "active": 0 if data.get("active") is False else 1,
+            "sort_order": data.get("sort_order", 0),
+        },
+    })
 
 
 @app.route("/api/pillars/<int:pillar_id>", methods=["PUT"])
@@ -4050,6 +4284,44 @@ def api_save_generation_settings(org_id):
         db.execute(f"INSERT INTO generation_settings ({cols}) VALUES ({placeholders})", vals)
     db.commit()
     return jsonify({"ok": True})
+
+
+@app.route("/api/orgs/<int:org_id>/export", methods=["GET"])
+def api_export_org(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    org = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    if not org:
+        return jsonify({"error": "organization not found"}), 404
+
+    def rows(sql, params=()):
+        return [dict(row) for row in db.execute(sql, params).fetchall()]
+
+    profile = db.execute("SELECT * FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
+    documents = rows(_doc_select_sql(include_text=True) + " WHERE org_id = ? ORDER BY id", (org_id,))
+    export = {
+        "exported_at": datetime.utcnow().isoformat(),
+        "organization": dict(org),
+        "profile": dict(profile) if profile else None,
+        "context": rows("SELECT * FROM company_context WHERE org_id = ? ORDER BY id", (org_id,)),
+        "activities": rows("SELECT * FROM company_activities WHERE org_id = ? ORDER BY id", (org_id,)),
+        "social_profiles": rows("SELECT * FROM company_social_profiles WHERE org_id = ? ORDER BY id", (org_id,)),
+        "watch_topics": rows("SELECT * FROM company_watch_topics WHERE org_id = ? ORDER BY id", (org_id,)),
+        "content_pillars": rows("SELECT * FROM company_content_pillars WHERE org_id = ? ORDER BY id", (org_id,)),
+        "documents": [_serialize_document(row, include_text=True) for row in documents],
+        "platforms": rows("SELECT * FROM platforms WHERE org_id = ? ORDER BY id", (org_id,)),
+        "ideas": rows("SELECT * FROM content_ideas WHERE org_id = ? ORDER BY id", (org_id,)),
+        "tasks": rows("SELECT * FROM daily_tasks WHERE org_id = ? ORDER BY id", (org_id,)),
+        "generation_settings": rows("SELECT * FROM generation_settings WHERE org_id = ?", (org_id,)),
+    }
+    filename = f"organization-{org_id}-{date.today().isoformat()}.json"
+    return Response(
+        json.dumps(export, indent=2, default=str),
+        mimetype="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # ============================================================
@@ -4502,7 +4774,8 @@ def _org_context_text(org_id):
         p = dict(profile)
         for f in ("company_name", "company_description", "industry", "sub_industry", "country", "city",
                   "products", "services", "target_audience", "unique_selling_points",
-                  "brand_positioning", "brand_voice", "industry_keywords", "keywords_to_avoid"):
+                  "brand_positioning", "brand_voice", "communication_style", "brand_guidelines",
+                  "preferred_terminology", "industry_keywords", "keywords_to_avoid"):
             v = p.get(f) or ""
             if v:
                 parts.append(v)
@@ -5373,30 +5646,246 @@ def knowledge(org_id):
     session["org_id"] = org_id
     orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
     current = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
-    profile = db.execute("SELECT * FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
-    context = db.execute("SELECT * FROM company_context WHERE org_id = ? ORDER BY created_at DESC", (org_id,)).fetchall()
-    activities = db.execute("SELECT * FROM company_activities WHERE org_id = ? ORDER BY created_at DESC", (org_id,)).fetchall()
-    social = db.execute("SELECT * FROM company_social_profiles WHERE org_id = ? ORDER BY platform", (org_id,)).fetchall()
-    documents = db.execute(
-        """
-        SELECT id, filename, original_filename, file_type, file_size,
-               extraction_status, created_at
-        FROM company_documents WHERE org_id = ? ORDER BY created_at DESC
-        """,
-        (org_id,),
-    ).fetchall()
-    pillars = db.execute("SELECT * FROM company_content_pillars WHERE org_id = ? ORDER BY pillar_type DESC, name", (org_id,)).fetchall()
-    watch = db.execute("SELECT * FROM company_watch_topics WHERE org_id = ? ORDER BY created_at DESC", (org_id,)).fetchall()
+    profile_row = db.execute("SELECT * FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
+    profile = dict(profile_row) if profile_row else None
+    context = [
+        dict(r) for r in db.execute(
+            "SELECT * FROM company_context WHERE org_id = ? ORDER BY COALESCE(updated_at, created_at) DESC",
+            (org_id,),
+        ).fetchall()
+    ]
+    activities = [
+        dict(r) for r in db.execute(
+            "SELECT * FROM company_activities WHERE org_id = ? ORDER BY COALESCE(updated_at, created_at) DESC",
+            (org_id,),
+        ).fetchall()
+    ]
+    social = [
+        dict(r) for r in db.execute(
+            "SELECT * FROM company_social_profiles WHERE org_id = ? ORDER BY platform",
+            (org_id,),
+        ).fetchall()
+    ]
+    documents = [
+        _serialize_document(r)
+        for r in db.execute(
+            _doc_select_sql() + " WHERE org_id = ? ORDER BY updated_at DESC, created_at DESC",
+            (org_id,),
+        ).fetchall()
+    ]
+    pillars = [
+        dict(r) for r in db.execute(
+            "SELECT * FROM company_content_pillars WHERE org_id = ? ORDER BY pillar_type DESC, sort_order, name",
+            (org_id,),
+        ).fetchall()
+    ]
+    watch = [
+        dict(r) for r in db.execute(
+            "SELECT * FROM company_watch_topics WHERE org_id = ? ORDER BY created_at DESC",
+            (org_id,),
+        ).fetchall()
+    ]
+    activity_sources = [
+        dict(r) for r in db.execute(
+            "SELECT id, name, source_type, url, active, last_collected, last_successful FROM activity_sources ORDER BY name"
+        ).fetchall()
+    ]
+
+    items = []
+    for doc in documents:
+        tags = [tag.strip() for tag in (doc.get("tags") or "").split(",") if tag.strip()]
+        items.append({
+            "id": f"doc-{doc['id']}",
+            "kind": "document",
+            "record_id": doc["id"],
+            "title": doc["title"],
+            "description": doc.get("description") or "",
+            "category": doc.get("category") or "Custom Knowledge",
+            "source": doc.get("source_name") or "Uploaded document",
+            "source_url": doc.get("source_url") or "",
+            "status": doc.get("extraction_status") or "pending",
+            "tags": tags,
+            "file_type": doc.get("file_type") or "",
+            "file_size": doc.get("file_size") or 0,
+            "created_at": doc.get("created_at") or "",
+            "updated_at": doc.get("updated_at") or doc.get("created_at") or "",
+            "text_preview": doc.get("text_preview") or "",
+        })
+    for ctx in context:
+        items.append({
+            "id": f"context-{ctx['id']}",
+            "kind": "context",
+            "record_id": ctx["id"],
+            "title": ctx.get("title") or "Untitled context",
+            "description": ctx.get("description") or "",
+            "category": "Market Research",
+            "source": ctx.get("source") or "Company context",
+            "status": ctx.get("status") or "active",
+            "tags": [ctx.get("category")] if ctx.get("category") else [],
+            "created_at": ctx.get("created_at") or "",
+            "updated_at": ctx.get("updated_at") or ctx.get("created_at") or "",
+        })
+    for activity in activities:
+        items.append({
+            "id": f"activity-{activity['id']}",
+            "kind": "activity",
+            "record_id": activity["id"],
+            "title": activity.get("title") or "Untitled activity",
+            "description": activity.get("description") or "",
+            "category": "Market Research",
+            "source": activity.get("source") or "Company activity",
+            "status": activity.get("status") or "upcoming",
+            "tags": [activity.get("activity_type")] if activity.get("activity_type") else [],
+            "created_at": activity.get("created_at") or "",
+            "updated_at": activity.get("updated_at") or activity.get("created_at") or "",
+        })
+    for pillar in pillars:
+        items.append({
+            "id": f"pillar-{pillar['id']}",
+            "kind": "pillar",
+            "record_id": pillar["id"],
+            "title": pillar.get("name") or "Untitled pillar",
+            "description": pillar.get("description") or "",
+            "category": "Content Strategy",
+            "source": "Content pillar",
+            "status": "active" if pillar.get("active") else "paused",
+            "tags": [pillar.get("pillar_type")] if pillar.get("pillar_type") else [],
+            "created_at": pillar.get("created_at") or "",
+            "updated_at": pillar.get("updated_at") or pillar.get("created_at") or "",
+        })
+    for topic in watch:
+        items.append({
+            "id": f"watch-{topic['id']}",
+            "kind": "watch",
+            "record_id": topic["id"],
+            "title": topic.get("topic") or "Untitled watch topic",
+            "description": topic.get("keywords") or "",
+            "category": "Content Strategy",
+            "source": "Intelligence watch topic",
+            "status": "active" if topic.get("active") else "paused",
+            "tags": [topic.get("priority")] if topic.get("priority") else [],
+            "created_at": topic.get("created_at") or "",
+            "updated_at": topic.get("updated_at") or topic.get("created_at") or "",
+        })
+    for source in social:
+        items.append({
+            "id": f"social-{source['id']}",
+            "kind": "social",
+            "record_id": source["id"],
+            "title": source.get("platform") or "Social profile",
+            "description": source.get("url") or "",
+            "category": "Sources",
+            "source": "Social profile",
+            "source_url": source.get("url") or "",
+            "status": source.get("verification_status") or "unchecked",
+            "tags": [],
+            "created_at": source.get("created_at") or "",
+            "updated_at": source.get("last_checked") or source.get("updated_at") or source.get("created_at") or "",
+        })
+
+    if profile:
+        profile_fields = [
+            ("Organization Profile", "Organization profile", profile.get("company_name") or current["name"],
+             profile.get("company_description") or profile.get("industry") or "",
+             ["company_name", "industry", "website", "company_description", "country", "city", "operating_region", "contact_email", "contact_phone"]),
+            ("Products & Services", "Products & services", "Products & services",
+             " · ".join(v for v in [profile.get("products"), profile.get("services")] if v),
+             ["products", "services"]),
+            ("Target Audience", "Target audience", "Target audience",
+             " · ".join(v for v in [profile.get("target_audience"), profile.get("customer_demographics")] if v),
+             ["target_audience", "customer_demographics"]),
+            ("Brand Guidelines", "Brand guidelines", "Brand guidelines",
+             " · ".join(v for v in [profile.get("brand_voice"), profile.get("communication_style"), profile.get("brand_positioning")] if v),
+             ["brand_voice", "communication_style", "brand_positioning", "brand_guidelines", "preferred_terminology", "brand_primary_color"]),
+            ("Competitors", "Competitors", "Competitors", profile.get("competitors") or "",
+             ["competitors"]),
+        ]
+        for category, label, title, description, fields in profile_fields:
+            if category != "Organization Profile" and not any(profile.get(field) for field in fields):
+                continue
+            items.append({
+                "id": f"profile-{category.lower().replace(' ', '-').replace('&', 'and')}",
+                "kind": "profile",
+                "record_id": profile["id"],
+                "title": title or label,
+                "description": description or "",
+                "category": category,
+                "source": "Organization profile",
+                "status": "complete" if sum(1 for field in fields if profile.get(field)) >= max(1, len(fields) // 2) else "incomplete",
+                "tags": [label],
+                "created_at": profile.get("created_at") or "",
+                "updated_at": profile.get("updated_at") or profile.get("created_at") or "",
+            })
+
+    items.sort(key=lambda item: str(item.get("updated_at") or ""), reverse=True)
+
+    def _item_dt(item):
+        try:
+            return datetime.fromisoformat(str(item.get("updated_at") or "").replace("Z", "+00:00").replace(" ", "T"))
+        except (TypeError, ValueError):
+            return datetime.min
+
+    now = datetime.now()
+    recent_cutoff = now - timedelta(days=7)
+    recently_updated = sum(1 for item in items if _item_dt(item) >= recent_cutoff)
+
+    suggested_categories = [
+        "Organization Profile", "Products & Services", "Target Audience",
+        "Brand Guidelines", "Competitors", "Content Strategy",
+        "Market Research", "Custom Knowledge", "Sources",
+    ]
+    category_counts = {}
+    for item in items:
+        category_counts[item["category"]] = category_counts.get(item["category"], 0) + 1
+    categories = [
+        {"name": name, "count": category_counts.get(name, 0)}
+        for name in suggested_categories
+    ]
+    for name, count in category_counts.items():
+        if name not in suggested_categories:
+            categories.append({"name": name, "count": count})
+
+    knowledge_sources = (
+        len(context) + len(activities) + len(social) + len(watch) + len(pillars)
+        + (1 if profile else 0)
+    )
+    storage_bytes = sum((doc.get("file_size") or 0) for doc in documents)
+    profile_key_fields = [
+        "company_name", "industry", "website", "company_description", "country", "city",
+        "target_audience", "products", "services", "brand_voice", "brand_guidelines",
+        "competitors", "industry_keywords",
+    ]
+    profile_complete = (
+        sum(1 for field in profile_key_fields if profile.get(field)) / len(profile_key_fields)
+        if profile else 0
+    )
+
     return render_template(
         "knowledge.html",
         orgs=orgs, current_org=current, org_id=org_id,
-        profile=dict(profile) if profile else None,
-        context=[dict(r) for r in context],
-        activities=[dict(r) for r in activities],
-        social=[dict(r) for r in social],
-        documents=[dict(r) for r in documents],
-        pillars=[dict(r) for r in pillars],
-        watch=[dict(r) for r in watch],
+        profile=profile,
+        context=context,
+        activities=activities,
+        social=social,
+        documents=documents,
+        pillars=pillars,
+        watch=watch,
+        activity_sources=activity_sources,
+        knowledge_items=items,
+        knowledge_categories=categories,
+        metrics={
+            "documents": len(documents),
+            "sources": knowledge_sources,
+            "profiles": 1 if profile else 0,
+            "recently_updated": recently_updated,
+            "storage_bytes": storage_bytes,
+            "storage_label": _format_bytes(storage_bytes),
+            "items": len(items),
+        },
+        profile_completeness=round(profile_complete * 100),
+        document_categories=list(dict.fromkeys(
+            suggested_categories + [doc.get("category") for doc in documents if doc.get("category")]
+        )),
     )
 
 
@@ -5414,13 +5903,130 @@ def settings_page(org_id):
         "auto_generate": 0,
         "max_generations_per_day": 10,
     }
+    profile_row = db.execute("SELECT * FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
+    profile = dict(profile_row) if profile_row else {}
     counts = {}
     for key, table in (("platforms", "platforms"), ("tasks", "daily_tasks"), ("ideas", "content_ideas")):
         sql = f"SELECT COUNT(*) AS c FROM {table} WHERE org_id = ?"
         if key == "tasks":
             sql += " AND deleted = 0"
         counts[key] = db.execute(sql, (org_id,)).fetchone()["c"]
+    counts["documents"] = db.execute(
+        "SELECT COUNT(*) AS c FROM company_documents WHERE org_id = ?", (org_id,)
+    ).fetchone()["c"]
+    storage_bytes = db.execute(
+        "SELECT COALESCE(SUM(file_size), 0) AS c FROM company_documents WHERE org_id = ?",
+        (org_id,),
+    ).fetchone()["c"]
+    counts["storage_bytes"] = storage_bytes
+    counts["storage_label"] = _format_bytes(storage_bytes)
+    counts["social_profiles"] = db.execute(
+        "SELECT COUNT(*) AS c FROM company_social_profiles WHERE org_id = ?", (org_id,)
+    ).fetchone()["c"]
+    counts["watch_topics"] = db.execute(
+        "SELECT COUNT(*) AS c FROM company_watch_topics WHERE org_id = ? AND active = 1", (org_id,)
+    ).fetchone()["c"]
+    platforms = [
+        dict(r) for r in db.execute(
+            """
+            SELECT id, name, format, frequency, best_time, tier, active
+            FROM platforms WHERE org_id = ? ORDER BY active DESC, tier, name, format
+            """,
+            (org_id,),
+        ).fetchall()
+    ]
+    social = [
+        dict(r) for r in db.execute(
+            """
+            SELECT id, platform, url, verification_status, last_checked, http_status
+            FROM company_social_profiles WHERE org_id = ? ORDER BY platform
+            """,
+            (org_id,),
+        ).fetchall()
+    ]
+    activity_sources = [
+        dict(r) for r in db.execute(
+            """
+            SELECT id, name, source_type, url, active, last_collected, last_successful, error_count
+            FROM activity_sources ORDER BY active DESC, name
+            """
+        ).fetchall()
+    ]
+    pillars = [
+        dict(r) for r in db.execute(
+            "SELECT * FROM company_content_pillars WHERE org_id = ? ORDER BY sort_order, name",
+            (org_id,),
+        ).fetchall()
+    ]
+
+    recent_activity = []
+    for doc in db.execute(
+        """
+        SELECT id, title, original_filename, extraction_status, updated_at, created_at
+        FROM company_documents WHERE org_id = ? ORDER BY updated_at DESC, created_at DESC LIMIT 5
+        """,
+        (org_id,),
+    ).fetchall():
+        recent_activity.append({
+            "kind": "document",
+            "title": doc["title"] or doc["original_filename"] or "Document",
+            "detail": f"Document · {doc['extraction_status']}",
+            "timestamp": doc["updated_at"] or doc["created_at"],
+        })
+    for context_row in db.execute(
+        """
+        SELECT id, title, category, updated_at, created_at
+        FROM company_context WHERE org_id = ? ORDER BY COALESCE(updated_at, created_at) DESC LIMIT 4
+        """,
+        (org_id,),
+    ).fetchall():
+        recent_activity.append({
+            "kind": "context",
+            "title": context_row["title"],
+            "detail": f"Context · {context_row['category'] or 'Uncategorized'}",
+            "timestamp": context_row["updated_at"] or context_row["created_at"],
+        })
+    for idea in db.execute(
+        """
+        SELECT id, title, status, updated_at, created_at
+        FROM content_ideas WHERE org_id = ? ORDER BY COALESCE(NULLIF(updated_at, ''), created_at) DESC LIMIT 4
+        """,
+        (org_id,),
+    ).fetchall():
+        recent_activity.append({
+            "kind": "idea",
+            "title": idea["title"],
+            "detail": f"Idea · {idea['status']}",
+            "timestamp": idea["updated_at"] or idea["created_at"],
+        })
+    for task in db.execute(
+        """
+        SELECT dt.id, dt.title, dt.status, dt.created_at, p.name AS platform
+        FROM daily_tasks dt JOIN platforms p ON p.id = dt.platform_id
+        WHERE dt.org_id = ? AND dt.deleted = 0 ORDER BY dt.created_at DESC LIMIT 3
+        """,
+        (org_id,),
+    ).fetchall():
+        recent_activity.append({
+            "kind": "content",
+            "title": task["title"] or f"{task['platform']} content",
+            "detail": f"Content · {task['status']}",
+            "timestamp": task["created_at"],
+        })
+    for item in recent_activity:
+        item["timestamp_label"] = _pretty_timestamp(item.get("timestamp"))
+
+    def _activity_sort(item):
+        try:
+            return datetime.fromisoformat(str(item.get("timestamp") or "").replace(" ", "T"))
+        except (TypeError, ValueError):
+            return datetime.min
+
+    recent_activity.sort(key=_activity_sort, reverse=True)
+    recent_activity = recent_activity[:10]
+
     orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
+    server_timezone = datetime.now().astimezone().tzname() or "Local"
     return render_template(
         "settings.html",
         orgs=orgs,
@@ -5428,6 +6034,13 @@ def settings_page(org_id):
         org_id=org_id,
         settings=settings,
         counts=counts,
+        profile=profile,
+        platforms=platforms,
+        social=social,
+        activity_sources=activity_sources,
+        pillars=pillars,
+        recent_activity=recent_activity,
+        server_timezone=server_timezone,
     )
 
 

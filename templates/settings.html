@@ -1,148 +1,420 @@
 {% extends "base.html" %}
+{% block body_class %}workspace-page settings-page{% endblock %}
 {% block content %}
-<div class="card">
-  <div class="card-header">
-    <div>
-      <h1 style="margin:0;">Settings</h1>
-      <span class="small">Organization details and content generation defaults.</span>
+<div class="ws-shell settings-shell">
+  <section class="ws-hero settings-hero">
+    <div class="ws-hero-copy">
+      <span class="ws-eyebrow"><span class="ws-live-dot" aria-hidden="true"></span> Workspace configuration</span>
+      <div class="ws-title-row">
+        <h1>Settings</h1>
+        <span class="ws-title-chip">{{ current_org.name }}</span>
+      </div>
+      <p>Manage organization identity, brand direction, generation behavior, integrations and workspace data.</p>
     </div>
-  </div>
+    <div class="ws-hero-actions settings-hero-actions">
+      <span class="dash-period-chip">{{ current_org.slug }}</span>
+      <a class="ws-btn ws-btn-ghost" href="{{ url_for('knowledge', org_id=org_id) }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
+        Knowledge Hub
+      </a>
+      <a class="ws-btn ws-btn-primary" href="{{ url_for('api_export_org', org_id=org_id) }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
+        Export organization
+      </a>
+    </div>
+  </section>
 
-  <div class="split-grid">
-    <div class="kb-card">
-      <h3>Organization</h3>
-      <div class="kb-sub">Rename this workspace. The slug stays stable for local URLs.</div>
-      <div class="field-grid">
-        <div class="field field-full">
-          <label for="org-name">Name</label>
-          <input type="text" id="org-name" value="{{ current_org.name }}">
+  <div class="settings-layout">
+    <aside class="settings-nav" aria-label="Settings sections">
+      <div class="settings-nav-head">
+        <span class="ws-eyebrow">Configuration</span>
+        <strong>{{ current_org.name }}</strong>
+      </div>
+      <div class="settings-nav-group">
+        <span>Organization</span>
+        <button type="button" class="settings-nav-link active" data-settings-target="profile">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+          Organization profile
+        </button>
+        <button type="button" class="settings-nav-link" data-settings-target="brand">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1.5a1.5 1.5 0 0 0 0-3H12a2 2 0 0 1 0-4h2a7 7 0 0 0 7-7 4 4 0 0 0-4-4Z"/><circle cx="7.5" cy="10.5" r=".8" fill="currentColor" stroke="none"/><circle cx="12" cy="7.5" r=".8" fill="currentColor" stroke="none"/><circle cx="16.5" cy="10.5" r=".8" fill="currentColor" stroke="none"/></svg>
+          Brand identity
+        </button>
+        <button type="button" class="settings-nav-link" data-settings-target="strategy">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+          Content strategy
+        </button>
+      </div>
+      <div class="settings-nav-group">
+        <span>Workspace</span>
+        <button type="button" class="settings-nav-link" data-settings-target="integrations">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12h8M12 8v8"/><circle cx="12" cy="12" r="9"/></svg>
+          Integrations
+        </button>
+        <button type="button" class="settings-nav-link" data-settings-target="ai">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v4M12 17v4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M3 12h4M17 12h4"/><circle cx="12" cy="12" r="3"/></svg>
+          AI configuration
+        </button>
+        <button type="button" class="settings-nav-link" data-settings-target="scheduling">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          Scheduling preferences
+        </button>
+      </div>
+      <div class="settings-nav-group">
+        <span>System</span>
+        <button type="button" class="settings-nav-link" data-settings-target="security">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 7v5c0 5 3.5 8 8 9 4.5-1 8-4 8-9V7Z"/><path d="m9 12 2 2 4-4"/></svg>
+          Security &amp; data
+        </button>
+        <button type="button" class="settings-nav-link" data-settings-target="activity">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4Z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+          Activity
+        </button>
+      </div>
+      <div class="settings-nav-foot">
+        <span class="ws-live-dot tone-green" aria-hidden="true"></span>
+        <div><strong>Local workspace</strong><small>Single-session organization access</small></div>
+      </div>
+    </aside>
+
+    <main class="settings-main">
+      <section class="settings-section active" data-settings-section="profile">
+        <div class="settings-section-head">
+          <span class="ws-eyebrow">Organization</span>
+          <h2>Organization profile</h2>
+          <p>Core identity and contact information used by intelligence, generation and reporting.</p>
         </div>
-        <div class="field">
-          <label>Slug</label>
-          <input type="text" value="{{ current_org.slug }}" readonly>
+        <form data-settings-form="profile">
+          <section class="settings-card">
+            <div class="settings-card-head"><div><span class="ws-eyebrow">Identity</span><h3>Basic information</h3></div><span class="settings-card-badge">Required</span></div>
+            <div class="settings-form-grid">
+              <label class="ws-field"><span>Organization name <em>required</em></span><input type="text" id="settings-org-name" name="org_name" value="{{ current_org.name }}" required><small class="settings-field-error" data-error-for="org_name"></small></label>
+              <label class="ws-field"><span>Company name <em>required</em></span><input type="text" name="company_name" value="{{ profile.company_name or '' }}" required><small class="settings-field-error" data-error-for="company_name"></small></label>
+              <label class="ws-field"><span>Industry</span><input type="text" name="industry" value="{{ profile.industry or '' }}"></label>
+              <label class="ws-field"><span>Sub-industry</span><input type="text" name="sub_industry" value="{{ profile.sub_industry or '' }}"></label>
+              <label class="ws-field"><span>Website</span><input type="url" name="website" value="{{ profile.website or '' }}" placeholder="https://…"><small class="settings-field-error" data-error-for="website"></small></label>
+              <label class="ws-field"><span>Preferred language</span><input type="text" name="preferred_language" value="{{ profile.preferred_language or '' }}" placeholder="en"></label>
+              <label class="ws-field settings-field-full"><span>Organization description</span><textarea name="company_description" rows="4" placeholder="What the organization does, who it serves and what makes it distinctive">{{ profile.company_description or '' }}</textarea></label>
+            </div>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-head"><div><span class="ws-eyebrow">Location</span><h3>Operating footprint</h3></div></div>
+            <div class="settings-form-grid">
+              <label class="ws-field"><span>Country</span><input type="text" name="country" value="{{ profile.country or '' }}"></label>
+              <label class="ws-field"><span>City</span><input type="text" name="city" value="{{ profile.city or '' }}"></label>
+              <label class="ws-field settings-field-full"><span>Operating region</span><input type="text" name="operating_region" value="{{ profile.operating_region or '' }}" placeholder="e.g. East Africa, EMEA, global"></label>
+            </div>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-head"><div><span class="ws-eyebrow">Contact</span><h3>Contact information</h3></div></div>
+            <div class="settings-form-grid">
+              <label class="ws-field"><span>Contact email</span><input type="email" name="contact_email" value="{{ profile.contact_email or '' }}" placeholder="team@example.com"><small class="settings-field-error" data-error-for="contact_email"></small></label>
+              <label class="ws-field"><span>Phone</span><input type="text" name="contact_phone" value="{{ profile.contact_phone or '' }}"></label>
+              <label class="ws-field settings-field-full"><span>Internal notes</span><textarea name="notes" rows="3">{{ profile.notes or '' }}</textarea></label>
+            </div>
+          </section>
+          <div class="settings-inline-facts">
+            <span>Slug <strong>{{ current_org.slug }}</strong></span>
+            <span>Created <strong>{{ current_org.created_at or '—' }}</strong></span>
+          </div>
+        </form>
+      </section>
+
+      <section class="settings-section" data-settings-section="brand" hidden>
+        <div class="settings-section-head">
+          <span class="ws-eyebrow">Organization</span>
+          <h2>Brand identity</h2>
+          <p>Visual identity and language guidance used to keep generated content consistent.</p>
         </div>
-        <div class="field">
-          <label>Created</label>
-          <input type="text" value="{{ current_org.created_at or '—' }}" readonly>
+        <form data-settings-form="brand">
+          <section class="settings-card settings-brand-card">
+            <div class="settings-card-head"><div><span class="ws-eyebrow">Visual identity</span><h3>Logo and color system</h3></div></div>
+            <div class="settings-brand-layout">
+              <div class="settings-form-grid">
+                <label class="ws-field settings-field-full"><span>Logo URL <em>optional</em></span><input type="url" name="brand_logo_url" id="settings-brand-logo" value="{{ profile.brand_logo_url or '' }}" placeholder="https://…"><small class="settings-field-error" data-error-for="brand_logo_url"></small></label>
+                <label class="ws-field"><span>Primary color</span><div class="settings-color-field"><input type="color" data-color-picker="brand-primary-color" value="{{ profile.brand_primary_color or '#818cf8' }}" aria-label="Primary color picker"><input type="text" id="brand-primary-color" name="brand_primary_color" value="{{ profile.brand_primary_color or '#818cf8' }}" pattern="#[0-9a-fA-F]{6}"><small class="settings-field-error" data-error-for="brand_primary_color"></small></div></label>
+                <label class="ws-field"><span>Secondary color</span><div class="settings-color-field"><input type="color" data-color-picker="brand-secondary-color" value="{{ profile.brand_secondary_color or '#38bdf8' }}" aria-label="Secondary color picker"><input type="text" id="brand-secondary-color" name="brand_secondary_color" value="{{ profile.brand_secondary_color or '#38bdf8' }}" pattern="#[0-9a-fA-F]{6}"><small class="settings-field-error" data-error-for="brand_secondary_color"></small></div></label>
+                <label class="ws-field"><span>Accent color</span><div class="settings-color-field"><input type="color" data-color-picker="brand-accent-color" value="{{ profile.brand_accent_color or '#34d399' }}" aria-label="Accent color picker"><input type="text" id="brand-accent-color" name="brand_accent_color" value="{{ profile.brand_accent_color or '#34d399' }}" pattern="#[0-9a-fA-F]{6}"><small class="settings-field-error" data-error-for="brand_accent_color"></small></div></label>
+              </div>
+              <div class="settings-brand-preview" id="settings-brand-preview">
+                <div class="settings-brand-preview-top"><span class="settings-brand-preview-mark" id="settings-brand-mark">{{ (profile.company_name or current_org.name)[:2]|upper }}</span><span class="ws-status level-green">Live preview</span></div>
+                <strong id="settings-brand-name">{{ profile.company_name or current_org.name }}</strong>
+                <p id="settings-brand-tagline">{{ profile.brand_positioning or profile.company_description or 'Brand positioning will appear here.' }}</p>
+                <div class="settings-brand-swatches"><span id="settings-swatch-primary"></span><span id="settings-swatch-secondary"></span><span id="settings-swatch-accent"></span></div>
+              </div>
+            </div>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-head"><div><span class="ws-eyebrow">Language</span><h3>Voice and writing guidance</h3></div></div>
+            <div class="settings-form-grid">
+              <label class="ws-field"><span>Brand voice</span><textarea name="brand_voice" rows="3">{{ profile.brand_voice or '' }}</textarea></label>
+              <label class="ws-field"><span>Writing style</span><textarea name="communication_style" rows="3">{{ profile.communication_style or '' }}</textarea></label>
+              <label class="ws-field"><span>Preferred terminology</span><textarea name="preferred_terminology" rows="3" placeholder="Preferred product names, phrases and spellings">{{ profile.preferred_terminology or '' }}</textarea></label>
+              <label class="ws-field"><span>Words to avoid</span><textarea name="keywords_to_avoid" rows="3" placeholder="comma, separated">{{ profile.keywords_to_avoid or '' }}</textarea></label>
+              <label class="ws-field settings-field-full"><span>Brand positioning</span><textarea name="brand_positioning" rows="3">{{ profile.brand_positioning or '' }}</textarea></label>
+              <label class="ws-field settings-field-full"><span>Brand guidelines</span><textarea name="brand_guidelines" rows="5" placeholder="Voice, visual, compliance and usage rules">{{ profile.brand_guidelines or '' }}</textarea></label>
+            </div>
+          </section>
+        </form>
+      </section>
+
+      <section class="settings-section" data-settings-section="strategy" hidden>
+        <div class="settings-section-head">
+          <span class="ws-eyebrow">Organization</span>
+          <h2>Content strategy</h2>
+          <p>Audience, objectives and recurring themes that shape the content pipeline.</p>
         </div>
-      </div>
-      <div class="form-actions">
-        <button class="btn" style="background:#059669;" onclick="saveOrgSettings()">Save organization</button>
-        <a href="{{ url_for('knowledge', org_id=org_id) }}" class="btn" style="background:#4b5563;">Edit knowledge base</a>
-      </div>
-    </div>
+        <form data-settings-form="strategy">
+          <section class="settings-card">
+            <div class="settings-card-head"><div><span class="ws-eyebrow">Direction</span><h3>Audience and objectives</h3></div></div>
+            <div class="settings-form-grid">
+              <label class="ws-field"><span>Target audience</span><textarea name="target_audience" rows="3">{{ profile.target_audience or '' }}</textarea></label>
+              <label class="ws-field"><span>Customer demographics</span><textarea name="customer_demographics" rows="3">{{ profile.customer_demographics or '' }}</textarea></label>
+              <label class="ws-field"><span>Marketing objectives</span><textarea name="marketing_objectives" rows="3">{{ profile.marketing_objectives or '' }}</textarea></label>
+              <label class="ws-field"><span>Business objectives</span><textarea name="business_objectives" rows="3">{{ profile.business_objectives or '' }}</textarea></label>
+              <label class="ws-field"><span>Industry keywords</span><textarea name="industry_keywords" rows="3" placeholder="comma, separated">{{ profile.industry_keywords or '' }}</textarea></label>
+              <label class="ws-field"><span>Unique selling points</span><textarea name="unique_selling_points" rows="3">{{ profile.unique_selling_points or '' }}</textarea></label>
+            </div>
+          </section>
+        </form>
+        <section class="settings-card">
+          <div class="settings-card-head"><div><span class="ws-eyebrow">Pillars</span><h3>Content pillars</h3></div><a class="ws-text-link" href="{{ url_for('knowledge', org_id=org_id) }}">Open in Knowledge</a></div>
+          <div class="settings-pillar-list" id="settings-pillar-list">
+            {% for pillar in pillars %}
+            <div class="settings-pillar-row" data-pillar-id="{{ pillar.id }}" data-pillar-name="{{ pillar.name }}" data-pillar-type="{{ pillar.pillar_type }}" data-pillar-active="{{ 1 if pillar.active else 0 }}" data-pillar-description="{{ pillar.description or '' }}">
+              <span class="settings-pillar-mark">{{ pillar.name[:2]|upper }}</span>
+              <div><strong>{{ pillar.name }}</strong><small>{{ pillar.pillar_type|capitalize }}{% if pillar.description %} · {{ pillar.description[:90] }}{% endif %}</small></div>
+              <span class="ws-status {{ 'level-green' if pillar.active else 'level-muted' }}">{{ 'Active' if pillar.active else 'Paused' }}</span>
+              <button type="button" class="ws-icon-btn" data-pillar-edit="{{ pillar.id }}" aria-label="Edit {{ pillar.name }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4l10-10-4-4L4 16Z"/><path d="m14 6 4 4"/></svg></button>
+              <button type="button" class="ws-icon-btn ws-icon-btn-danger" data-pillar-delete="{{ pillar.id }}" aria-label="Delete {{ pillar.name }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14"/></svg></button>
+            </div>
+            {% else %}
+            <p class="ws-empty-copy">No pillars yet. Add the first recurring theme below.</p>
+            {% endfor %}
+          </div>
+          <form class="settings-pillar-form" id="settings-pillar-form">
+            <input type="hidden" id="settings-pillar-id">
+            <label class="ws-field"><span>Pillar name <em>required</em></span><input type="text" id="settings-pillar-name" required></label>
+            <label class="ws-field"><span>Type</span><select id="settings-pillar-type"><option value="primary">Primary</option><option value="secondary">Secondary</option></select></label>
+            <label class="ws-field"><span>Status</span><select id="settings-pillar-active"><option value="1">Active</option><option value="0">Paused</option></select></label>
+            <label class="ws-field"><span>Description</span><input type="text" id="settings-pillar-description"></label>
+            <button type="submit" class="ws-btn" id="settings-pillar-save">Add pillar</button>
+          </form>
+        </section>
+        <section class="settings-card">
+          <div class="settings-card-head"><div><span class="ws-eyebrow">Channels</span><h3>Preferred platforms and formats</h3></div><a class="ws-text-link" href="{{ url_for('platforms', org_id=org_id) }}">Manage platforms</a></div>
+          <div class="settings-platform-grid">
+            {% for platform in platforms %}
+            {% if platform.active %}
+            <div class="settings-platform-row"><span class="settings-platform-mark">{{ platform.name[:2]|upper }}</span><div><strong>{{ platform.name }}</strong><small>{{ platform.format }}</small></div><span class="ws-chip">{{ platform.frequency }}</span></div>
+            {% endif %}
+            {% endfor %}
+          </div>
+        </section>
+      </section>
 
-    <div class="kb-card">
-      <h3>At a glance</h3>
-      <div class="kb-sub">Current content footprint for this organization.</div>
-      <ul class="data-list">
-        <li><span class="dl-main">Platforms</span><span class="dl-meta">{{ counts.platforms }}</span></li>
-        <li><span class="dl-main">Scheduled tasks</span><span class="dl-meta">{{ counts.tasks }}</span></li>
-        <li><span class="dl-main">Ideas</span><span class="dl-meta">{{ counts.ideas }}</span></li>
-        <li><span class="dl-main">Session organization</span><span class="dl-meta">{{ current_org.name }}</span></li>
-      </ul>
-    </div>
-  </div>
+      <section class="settings-section" data-settings-section="integrations" hidden>
+        <div class="settings-section-head">
+          <span class="ws-eyebrow">Workspace</span>
+          <h2>Integrations</h2>
+          <p>Connected sources available to the organization. Credentials and access tokens are never displayed.</p>
+        </div>
+        <section class="settings-card">
+          <div class="settings-card-head"><div><span class="ws-eyebrow">Social</span><h3>Social sources</h3></div><a class="ws-text-link" href="{{ url_for('knowledge', org_id=org_id) }}?category=Sources">Manage sources</a></div>
+          <div class="settings-integration-grid">
+            {% for source in social %}
+            <article class="settings-integration-card">
+              <div class="settings-integration-top"><span class="settings-integration-logo">{{ source.platform[:2]|upper }}</span><span class="ws-status {{ 'level-green' if source.verification_status in ('verified','inspectable') else 'level-muted' }}">{{ 'Connected' if source.verification_status in ('verified','inspectable') else source.verification_status }}</span></div>
+              <h3>{{ source.platform }}</h3>
+              <p>{{ source.url }}</p>
+              <div class="settings-integration-meta"><span>Last checked</span><strong>{{ (source.last_checked or '')[:10] or 'Not yet checked' }}</strong></div>
+              <button type="button" class="ws-btn ws-btn-ghost" data-check-social="{{ source.id }}">Check connection</button>
+            </article>
+            {% else %}
+            <div class="settings-empty"><strong>No social sources</strong><p>Add an official profile in Knowledge Hub to use it for verification.</p><a class="ws-btn" href="{{ url_for('knowledge', org_id=org_id) }}?category=Sources">Add source</a></div>
+            {% endfor %}
+          </div>
+        </section>
+        <section class="settings-card">
+          <div class="settings-card-head"><div><span class="ws-eyebrow">Intelligence</span><h3>Collection sources</h3></div><a class="ws-text-link" href="{{ url_for('intelligence', org_id=org_id) }}">Open intelligence</a></div>
+          <div class="settings-integration-grid">
+            {% for source in activity_sources %}
+            <article class="settings-integration-card">
+              <div class="settings-integration-top"><span class="settings-integration-logo source">{{ source.source_type[:2]|upper }}</span><span class="ws-status {{ 'level-green' if source.active else 'level-muted' }}">{{ 'Active' if source.active else 'Paused' }}</span></div>
+              <h3>{{ source.name }}</h3>
+              <p>{{ source.source_type|upper }} collection source</p>
+              <div class="settings-integration-meta"><span>Last collected</span><strong>{{ (source.last_collected or '')[:16] or 'Not yet collected' }}</strong></div>
+            </article>
+            {% endfor %}
+          </div>
+        </section>
+      </section>
 
-  <div class="kb-card" style="margin-top:1rem;">
-    <h3>Generation settings</h3>
-    <div class="kb-sub">Defaults used when generating content from a task drawer or the scheduler.</div>
-    <div class="field-grid">
-      <div class="field">
-        <label for="generation-preference">Preference</label>
-        <select id="generation-preference">
-          <option value="balanced" {{ 'selected' if settings.generation_preference == 'balanced' else '' }}>Balanced</option>
-          <option value="creative" {{ 'selected' if settings.generation_preference == 'creative' else '' }}>Creative</option>
-          <option value="conservative" {{ 'selected' if settings.generation_preference == 'conservative' else '' }}>Conservative</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="max-generations">Max generations per day</label>
-        <input type="number" id="max-generations" min="1" max="100" value="{{ settings.max_generations_per_day or 10 }}">
-      </div>
-      <div class="field field-full">
-        <label class="checkbox-row"><input type="checkbox" id="prioritize-global" {{ 'checked' if settings.prioritize_global else '' }}> Prioritize global intelligence and current events</label>
-        <label class="checkbox-row" style="margin-top:0.4rem;"><input type="checkbox" id="auto-generate" {{ 'checked' if settings.auto_generate else '' }}> Auto-generate drafts when tasks are created</label>
-      </div>
-    </div>
-    <div class="form-actions">
-      <button class="btn" style="background:#059669;" onclick="saveGenerationSettings()">Save generation settings</button>
-    </div>
-  </div>
+      <section class="settings-section" data-settings-section="ai" hidden>
+        <div class="settings-section-head">
+          <span class="ws-eyebrow">Workspace</span>
+          <h2>AI configuration</h2>
+          <p>Generation behavior and grounding preferences. No provider keys or secrets are exposed here.</p>
+        </div>
+        <form data-settings-form="ai">
+          <section class="settings-card">
+            <div class="settings-card-head"><div><span class="ws-eyebrow">Generation</span><h3>Draft behavior</h3></div><span class="settings-card-badge">Organization level</span></div>
+            <div class="settings-form-grid">
+              <label class="ws-field"><span>Generation preference</span>
+                <select name="generation_preference">
+                  <option value="current_events" {{ 'selected' if settings.generation_preference == 'current_events' else '' }}>Current events</option>
+                  <option value="balanced" {{ 'selected' if settings.generation_preference == 'balanced' else '' }}>Balanced</option>
+                  <option value="creative" {{ 'selected' if settings.generation_preference == 'creative' else '' }}>Creative</option>
+                  <option value="conservative" {{ 'selected' if settings.generation_preference == 'conservative' else '' }}>Conservative</option>
+                </select>
+              </label>
+              <label class="ws-field"><span>Max generations per day</span><input type="number" name="max_generations_per_day" min="1" max="100" value="{{ settings.max_generations_per_day or 10 }}"><small class="settings-field-error" data-error-for="max_generations_per_day"></small></label>
+              <label class="settings-toggle-row settings-field-full"><span><strong>Prioritize global intelligence</strong><small>Use current events and monitored signals when composing drafts.</small></span><input type="checkbox" name="prioritize_global" class="settings-toggle" {{ 'checked' if settings.prioritize_global else '' }}></label>
+              <label class="settings-toggle-row settings-field-full"><span><strong>Auto-generate drafts</strong><small>Automatically generate copy when new tasks are created.</small></span><input type="checkbox" name="auto_generate" class="settings-toggle" {{ 'checked' if settings.auto_generate else '' }}></label>
+            </div>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-head"><div><span class="ws-eyebrow">Grounding</span><h3>Organization context</h3></div></div>
+            <div class="settings-context-summary">
+              <div><span>Company profile</span><strong>{{ 'Ready' if profile.company_description and profile.target_audience else 'Incomplete' }}</strong></div>
+              <div><span>Content pillars</span><strong>{{ pillars|length }}</strong></div>
+              <div><span>Watch topics</span><strong>{{ counts.watch_topics }}</strong></div>
+              <div><span>Active platforms</span><strong>{{ platforms|selectattr('active')|list|length }}</strong></div>
+            </div>
+            <p class="settings-note">The generator grounds drafts in the organization profile, active campaigns, watch topics and intelligence matches. Edit those source records in Knowledge Hub.</p>
+            <a class="ws-text-link" href="{{ url_for('knowledge', org_id=org_id) }}">Open Knowledge Hub →</a>
+          </section>
+        </form>
+      </section>
 
-  <div class="kb-card" style="margin-top:1rem;border-color:#7f1d1d;background:linear-gradient(180deg,rgba(127,29,29,0.16),#141416);">
-    <h3 style="color:#fca5a5;">Danger zone</h3>
-    <div class="kb-sub">Deleting an organization permanently removes its platforms, tasks, ideas, knowledge base, documents and uploaded files.</div>
-    <div class="form-actions">
-      <button class="btn" style="background:#7f1d1d;" onclick="deleteOrg()">Delete this organization</button>
-    </div>
+      <section class="settings-section" data-settings-section="scheduling" hidden>
+        <div class="settings-section-head">
+          <span class="ws-eyebrow">Workspace</span>
+          <h2>Scheduling preferences</h2>
+          <p>Current scheduling behavior and per-platform publishing defaults. The scheduler uses the server's local date.</p>
+        </div>
+        <section class="settings-card">
+          <div class="settings-card-head"><div><span class="ws-eyebrow">Runtime</span><h3>Scheduling behavior</h3></div><span class="ws-status level-green">Active</span></div>
+          <div class="settings-context-summary">
+            <div><span>Server timezone</span><strong>{{ server_timezone }}</strong></div>
+            <div><span>Calendar basis</span><strong>Server local date</strong></div>
+            <div><span>Task generation</span><strong>Per platform frequency</strong></div>
+            <div><span>Auto-generation</span><strong>{{ 'On' if settings.auto_generate else 'Off' }}</strong></div>
+          </div>
+          <p class="settings-note">Timezone conversion is not applied by the current scheduler. Times are interpreted as organization-local wall-clock times.</p>
+          <div class="settings-actions-row"><a class="ws-btn" href="{{ url_for('scheduler', org_id=org_id) }}">Open scheduler</a><a class="ws-btn ws-btn-ghost" href="{{ url_for('platforms', org_id=org_id) }}">Manage platforms</a></div>
+        </section>
+        <section class="settings-card">
+          <div class="settings-card-head"><div><span class="ws-eyebrow">Defaults</span><h3>Platform publishing windows</h3></div></div>
+          <div class="settings-table-wrap">
+            <table class="settings-table">
+              <thead><tr><th>Platform</th><th>Format</th><th>Frequency</th><th>Best time</th><th>Tier</th><th>Status</th></tr></thead>
+              <tbody>
+                {% for platform in platforms %}
+                <tr><td><strong>{{ platform.name }}</strong></td><td>{{ platform.format }}</td><td>{{ platform.frequency }}</td><td>{{ platform.best_time or '—' }}</td><td>{{ platform.tier }}</td><td><span class="ws-status {{ 'level-green' if platform.active else 'level-muted' }}">{{ 'Active' if platform.active else 'Paused' }}</span></td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <section class="settings-section" data-settings-section="security" hidden>
+        <div class="settings-section-head">
+          <span class="ws-eyebrow">System</span>
+          <h2>Security &amp; data</h2>
+          <p>Workspace access, storage footprint and organization data controls.</p>
+        </div>
+        <section class="settings-card">
+          <div class="settings-card-head"><div><span class="ws-eyebrow">Access</span><h3>Workspace session</h3></div><span class="ws-status level-green">Session active</span></div>
+          <div class="settings-context-summary">
+            <div><span>Current organization</span><strong>{{ current_org.name }}</strong></div>
+            <div><span>Access model</span><strong>Single-session local</strong></div>
+            <div><span>Team accounts</span><strong>Not configured</strong></div>
+            <div><span>Organization isolation</span><strong>Session scoped</strong></div>
+          </div>
+          <p class="settings-note">This installation does not include a team-account model. Organization resources are isolated by the active session organization. Place the application behind your own access layer before exposing it to a network.</p>
+        </section>
+        <section class="settings-card">
+          <div class="settings-card-head"><div><span class="ws-eyebrow">Storage</span><h3>Data footprint</h3></div><a class="ws-text-link" href="{{ url_for('api_export_org', org_id=org_id) }}">Export JSON</a></div>
+          <div class="settings-context-summary">
+            <div><span>Documents</span><strong>{{ counts.documents }}</strong></div>
+            <div><span>Storage used</span><strong>{{ counts.storage_label }}</strong></div>
+            <div><span>Content tasks</span><strong>{{ counts.tasks }}</strong></div>
+            <div><span>Ideas</span><strong>{{ counts.ideas }}</strong></div>
+          </div>
+          <p class="settings-note">The export contains organization profile, knowledge records, platforms, ideas, tasks and generation settings for this organization only.</p>
+        </section>
+        <section class="settings-card settings-danger-card">
+          <div class="settings-card-head"><div><span class="ws-eyebrow">Danger zone</span><h3>Delete organization</h3></div></div>
+          <p class="settings-note">Permanently remove this organization, its content records, knowledge base and uploaded files. This action cannot be undone.</p>
+          <button type="button" class="ws-btn ws-btn-danger-ghost" id="settings-delete-org">Delete this organization</button>
+        </section>
+      </section>
+
+      <section class="settings-section" data-settings-section="activity" hidden>
+        <div class="settings-section-head">
+          <span class="ws-eyebrow">System</span>
+          <h2>Activity</h2>
+          <p>Recent changes across organization knowledge and content records.</p>
+        </div>
+        <section class="settings-card">
+          <div class="settings-card-head"><div><span class="ws-eyebrow">Timeline</span><h3>Recent workspace activity</h3></div><span class="ws-chip">{{ recent_activity|length }} events</span></div>
+          <div class="settings-activity-feed">
+            {% for item in recent_activity %}
+            <div class="settings-activity-row">
+              <span class="dash-activity-dot {{ item.kind }}"></span>
+              <div><strong>{{ item.title }}</strong><small>{{ item.detail }}</small></div>
+              <time>{{ item.timestamp_label }}</time>
+            </div>
+            {% else %}
+            <div class="settings-empty"><strong>No activity yet</strong><p>Knowledge and content updates will appear here.</p></div>
+            {% endfor %}
+          </div>
+          <p class="settings-note">This feed is derived from record timestamps. A separate immutable audit log is not configured in this local build.</p>
+        </section>
+      </section>
+    </main>
+
+    <aside class="settings-help">
+      <section class="ws-panel ws-side-panel">
+        <span class="ws-eyebrow">Current section</span>
+        <h2 id="settings-help-title">Organization profile</h2>
+        <p id="settings-help-copy">Keep legal and contact details current so reports, approvals and generated content point to the right organization.</p>
+        <div class="settings-help-links">
+          <a href="{{ url_for('knowledge', org_id=org_id) }}">Knowledge Hub</a>
+          <a href="{{ url_for('platforms', org_id=org_id) }}">Platforms</a>
+          <a href="{{ url_for('metrics', org_id=org_id) }}">Metrics</a>
+          <a href="{{ url_for('intelligence', org_id=org_id) }}">Intelligence</a>
+        </div>
+      </section>
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head"><div><span class="ws-eyebrow">Workspace</span><h2>Facts</h2></div></div>
+        <div class="dash-org-facts">
+          <div><span>Platforms</span><strong>{{ counts.platforms }}</strong></div>
+          <div><span>Documents</span><strong>{{ counts.documents }}</strong></div>
+          <div><span>Storage</span><strong>{{ counts.storage_label }}</strong></div>
+          <div><span>Social sources</span><strong>{{ counts.social_profiles }}</strong></div>
+        </div>
+      </section>
+      <section class="ws-panel ws-side-panel">
+        <span class="ws-eyebrow">Save behavior</span>
+        <p class="dash-side-note">Changes in editable sections remain local until you use the save bar. Pillar changes save immediately.</p>
+      </section>
+    </aside>
   </div>
+</div>
+
+<div class="settings-savebar" id="settings-savebar" hidden>
+  <div><span class="settings-unsaved-dot" aria-hidden="true"></span><span>Unsaved changes in <strong id="settings-dirty-section">this section</strong></span></div>
+  <div><button type="button" class="ws-btn ws-btn-ghost" id="settings-discard">Discard</button><button type="button" class="ws-btn ws-btn-primary" id="settings-save">Save changes</button></div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-const ORG_ID = {{ org_id }};
-const ORG_NAME = {{ current_org.name | tojson }};
-
-function saveOrgSettings() {
-  const name = document.getElementById('org-name').value.trim();
-  if (!name) { showToast('Organization name is required', 'error'); return; }
-  fetch('/api/orgs/' + ORG_ID, {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ name: name }),
-  })
-    .then(r => r.json().then(data => ({ ok: r.ok, data: data })))
-    .then(res => {
-      if (res.ok && res.data.ok) {
-        showToast('Organization saved', 'success');
-        setTimeout(() => location.reload(), 600);
-      } else {
-        showToast((res.data && res.data.error) || 'Could not save organization', 'error');
-      }
-    })
-    .catch(() => showToast('Could not save organization — server unreachable', 'error'));
-}
-
-function saveGenerationSettings() {
-  const payload = {
-    generation_preference: document.getElementById('generation-preference').value,
-    max_generations_per_day: parseInt(document.getElementById('max-generations').value || '10', 10),
-    prioritize_global: document.getElementById('prioritize-global').checked ? 1 : 0,
-    auto_generate: document.getElementById('auto-generate').checked ? 1 : 0,
-  };
-  fetch('/api/orgs/' + ORG_ID + '/generation-settings', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(payload),
-  })
-    .then(r => r.json().then(data => ({ ok: r.ok, data: data })))
-    .then(res => {
-      if (res.ok && res.data.ok) showToast('Generation settings saved', 'success');
-      else showToast((res.data && res.data.error) || 'Could not save settings', 'error');
-    })
-    .catch(() => showToast('Could not save settings — server unreachable', 'error'));
-}
-
-function deleteOrg() {
-  const typed = prompt('Type the organization name to confirm deletion: ' + ORG_NAME);
-  if (typed === null) return;
-  if (typed.trim() !== ORG_NAME) {
-    showToast('Organization name did not match. Nothing was deleted.', 'error');
-    return;
-  }
-  if (!confirm('Delete "' + ORG_NAME + '" and all of its data? This cannot be undone.')) return;
-  fetch('/api/orgs/' + ORG_ID, { method: 'DELETE' })
-    .then(r => r.json().then(data => ({ ok: r.ok, data: data })))
-    .then(res => {
-      if (res.ok && res.data.ok) {
-        location.href = '/';
-      } else {
-        showToast((res.data && res.data.error) || 'Could not delete organization', 'error');
-      }
-    })
-    .catch(() => showToast('Could not delete organization — server unreachable', 'error'));
-}
+const SETTINGS_ORG_ID = {{ org_id }};
+const SETTINGS_ORG_NAME = {{ current_org.name|tojson }};
 </script>
+<script src="{{ url_for('static', filename='settings.js') }}"></script>
 {% endblock %}
