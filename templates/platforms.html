@@ -1,78 +1,284 @@
 {% extends "base.html" %}
+{% block body_class %}workspace-page platforms-page{% endblock %}
 {% block content %}
-{% set active_count = platforms|selectattr('active')|list|length %}
-{% set inactive_count = platforms|length - active_count %}
-<div class="card">
-  <div class="card-header">
-    <div>
-      <h1 style="margin:0;">Platforms</h1>
-      <span class="small">Active platforms are included in every generated daily schedule.</span>
+{% set template_coverage = platforms|selectattr('has_content')|list|length %}
+<div class="ws-shell platforms-shell" id="platforms-app">
+  <header class="ws-hero platforms-hero">
+    <div class="ws-hero-copy">
+      <span class="ws-eyebrow"><span class="ws-live-dot tone-green" aria-hidden="true"></span> Channel operations</span>
+      <div class="ws-title-row">
+        <h1>Platforms</h1>
+        <span class="ws-title-chip">{{ current_org.name }}</span>
+      </div>
+      <p>Manage publishing channels, content formats and scheduling configurations.</p>
+      <div class="cal-hero-meta">
+        <span class="cal-meta-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7 15.3 7M8.7 13.3l6.6 3.7"/></svg>
+          {{ kpis.active }} active channel{{ '' if kpis.active == 1 else 's' }}
+        </span>
+        <span class="cal-meta-item"><span class="ws-status level-muted">{{ kpis.total }} configured</span></span>
+      </div>
     </div>
-    <div class="view-switch">
-      <a href="{{ url_for('scheduler', org_id=org_id) }}" class="btn btn-sm">Scheduler</a>
-      <a href="{{ url_for('metrics', org_id=org_id) }}" class="btn btn-sm">Metrics</a>
+    <div class="ws-hero-actions platforms-hero-actions">
+      <a href="{{ url_for('scheduler', org_id=org_id) }}" class="ws-btn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        Open scheduler
+      </a>
+      <a href="{{ url_for('metrics', org_id=org_id) }}" class="ws-btn ws-btn-primary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+        View metrics
+      </a>
     </div>
-  </div>
+  </header>
 
-  <div class="metrics-grid">
-    <div class="metric-card">
-      <div class="metric-value">{{ platforms|length }}</div>
-      <div class="metric-label">Total platforms</div>
-      <div class="metric-note">Every channel configured for this organization.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ active_count }}</div>
-      <div class="metric-label">Active</div>
-      <div class="metric-note">Included in daily task generation.</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-value">{{ inactive_count }}</div>
-      <div class="metric-label">Paused</div>
-      <div class="metric-note">Excluded from new schedules.</div>
-    </div>
-  </div>
+  <section class="ws-metrics platforms-metrics" aria-label="Platform metrics">
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-violet" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7 15.3 7M8.7 13.3l6.6 3.7"/></svg></span>
+      <div><span class="ws-metric-label">Total platforms</span><strong data-platform-kpi="total">{{ kpis.total }}</strong><small>Channels configured</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-green" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg></span>
+      <div><span class="ws-metric-label">Active</span><strong data-platform-kpi="active">{{ kpis.active }}</strong><small>Included in schedules</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-amber" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></svg></span>
+      <div><span class="ws-metric-label">Paused</span><strong data-platform-kpi="paused">{{ kpis.paused }}</strong><small>Excluded from new tasks</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-cyan" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v13H4Z"/><path d="M4 7V4h16v3M9 12h6"/></svg></span>
+      <div><span class="ws-metric-label">Tier 1 channels</span><strong data-platform-kpi="tier1">{{ kpis.tier1 }}</strong><small>Core daily publishing</small></div>
+    </article>
+    <article class="ws-metric">
+      <span class="ws-metric-icon tone-violet" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
+      <div><span class="ws-metric-label">Next 30 days</span><strong data-platform-kpi="scheduled30">{{ kpis.scheduled_30 }}</strong><small>Scheduled items</small></div>
+    </article>
+  </section>
 
-  <div class="platform-grid">
-    {% for p in platforms %}
-    <div class="platform-card {{ '' if p.active else 'platform-inactive' }}">
-      <div class="platform-card-top">
-        <div class="platform-name">
-          <h3>{{ p.name }}</h3>
-          <span class="muted">{{ p.format }}</span>
+  <div class="ws-layout platforms-layout">
+    <main class="ws-main">
+      <section class="ws-panel platforms-panel" aria-label="Platform directory">
+        <div class="ws-panel-head cal-toolbar">
+          <div class="cal-toolbar-left">
+            <h2>Channel directory</h2>
+            <span class="ws-result-count" id="platform-result-count">{{ kpis.total }} platforms</span>
+          </div>
+          <div class="cal-toolbar-right">
+            <label class="ws-search cal-search" for="platform-search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+              <input type="search" id="platform-search" placeholder="Search name or format" autocomplete="off" aria-label="Search platforms">
+            </label>
+            <select class="ws-select" id="platform-active-filter" aria-label="Filter by state">
+              <option value="">Any state</option>
+              <option value="1">Active</option>
+              <option value="0">Paused</option>
+            </select>
+            <select class="ws-select" id="platform-tier-filter" aria-label="Filter by tier">
+              <option value="">All tiers</option>
+              {% for num, items in platform_tier_groups.items() %}
+              <option value="{{ num }}">{{ tier_meta[num].title if tier_meta.get(num) else ('Tier ' ~ num if num else 'Uncategorized') }}</option>
+              {% endfor %}
+            </select>
+            <select class="ws-select" id="platform-frequency-filter" aria-label="Filter by frequency">
+              <option value="">Any frequency</option>
+              {% for row in freq_rows %}<option value="{{ row.label }}">{{ row.label }}</option>{% endfor %}
+            </select>
+            <div class="ws-view-switch platform-view-switch" role="group" aria-label="Platform layout">
+              <button type="button" class="active" data-platform-view="grid" aria-pressed="true" aria-label="Grid view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              </button>
+              <button type="button" data-platform-view="list" aria-pressed="false" aria-label="List view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+              </button>
+            </div>
+            <button type="button" class="ws-btn ws-btn-ghost" id="platform-clear-filters">Clear</button>
+          </div>
         </div>
-        <span class="tier tier-{{ p.tier.split(' ')[-1] }}">{{ p.tier }}</span>
-      </div>
-      <div class="platform-meta">
-        <div><span>Frequency</span><strong>{{ p.frequency }}</strong></div>
-        <div><span>Best time</span><strong>{{ p.best_time }}</strong></div>
-      </div>
-      <button class="btn btn-sm btn-toggle-platform" data-id="{{ p.id }}" data-active="{{ p.active }}"
-              style="background:{{ '#059669' if p.active else '#4b5563' }};">
-        {{ 'Active — pause' if p.active else 'Paused — activate' }}
-      </button>
-    </div>
-    {% else %}
-    <div class="empty-state">
-      <p>No platforms configured.</p>
-    </div>
-    {% endfor %}
+
+        <div class="platform-directory" id="platform-directory">
+          {% for num, items in platform_tier_groups.items() %}
+          {% set meta = tier_meta.get(num) %}
+          <section class="platform-tier-group" data-tier-group="{{ num }}">
+            <button type="button" class="platform-tier-head" aria-expanded="true" data-tier-toggle>
+              <span class="platform-tier-title">
+                <span class="platform-tier-badge tier-{{ num }}">{{ meta.title if meta else ('Tier ' ~ num if num else 'Other') }}</span>
+                <span class="platform-tier-sub">{{ meta.sub if meta else 'Additional channels' }}</span>
+              </span>
+              <span class="platform-tier-count">{{ items|length }} channel{{ '' if items|length == 1 else 's' }}</span>
+              <svg class="platform-tier-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="platform-card-grid" data-tier-body>
+              {% for p in items %}
+              <article class="platform-card {% if not p.active %}platform-inactive{% endif %}"
+                       data-platform-id="{{ p.id }}"
+                       data-name="{{ p.name }}"
+                       data-format="{{ p.format or '' }}"
+                       data-tier="{{ p.tier or '' }}"
+                       data-tier-num="{{ p.tier_num }}"
+                       data-frequency="{{ p.frequency or '' }}"
+                       data-active="{{ '1' if p.active else '0' }}">
+                <header class="platform-card-head">
+                  <span class="platform-mark" aria-hidden="true">{{ (p.name or '?')[0]|upper }}</span>
+                  <div class="platform-card-title">
+                    <h3>{{ p.name }}</h3>
+                    <span class="platform-card-format">{{ p.format or 'No format set' }}{% if p.best_time %} · {{ p.best_time }}{% endif %}</span>
+                  </div>
+                  <span class="ws-status {{ 'level-green' if p.active else 'level-muted' }} platform-state" data-platform-state>{{ 'Active' if p.active else 'Paused' }}</span>
+                </header>
+                <div class="platform-card-details">
+                  <span><small>Tier</small><strong>{{ p.tier or '—' }}</strong></span>
+                  <span><small>Frequency</small><strong>{{ p.frequency or '—' }}</strong></span>
+                  <span><small>Best time</small><strong>{{ p.best_time or '—' }}</strong></span>
+                </div>
+                <div class="platform-template-preview">
+                  {% if p.default_content %}
+                  <span class="platform-template-label">Default template</span>
+                  <p>{{ p.default_content }}</p>
+                  {% else %}
+                  <span class="platform-template-empty">No default template set</span>
+                  {% endif %}
+                </div>
+                <div class="platform-card-metrics">
+                  <span><b data-platform-metric="scheduled">{{ p.scheduled_count }}</b><small>Scheduled</small></span>
+                  <span><b data-platform-metric="completed">{{ p.completed_count }}</b><small>Completed</small></span>
+                  <span><b data-platform-metric="pending">{{ p.pending_count }}</b><small>Pending</small></span>
+                </div>
+                <footer class="platform-card-actions">
+                  <button type="button" class="ws-btn" data-platform-manage="{{ p.id }}">Manage</button>
+                  <button type="button" class="ws-btn ws-btn-ghost" data-platform-toggle="{{ p.id }}">{{ 'Pause' if p.active else 'Activate' }}</button>
+                  <a class="ws-btn ws-btn-ghost" href="{{ url_for('scheduler', org_id=org_id) }}">Tasks</a>
+                </footer>
+              </article>
+              {% endfor %}
+            </div>
+          </section>
+          {% endfor %}
+
+          <div class="ws-empty-state" id="platform-empty-state" {% if platforms %}hidden{% endif %}>
+            <h3>No platforms configured</h3>
+            <p>Add channels from the scheduler to start building this organization's publishing mix.</p>
+            <a href="{{ url_for('scheduler', org_id=org_id) }}" class="ws-btn ws-btn-primary">Open scheduler</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <aside class="ws-sidebar platforms-sidebar" aria-label="Publishing context">
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head">
+          <div><span class="ws-metric-label">Publishing cadence</span><h2>Default platform mix</h2></div>
+        </div>
+        {% for row in freq_rows %}
+        <div class="platform-mix-row">
+          <span>{{ row.label }}</span>
+          <span class="platform-mix-bar"><i style="width: {{ (row.count / (kpis.total or 1) * 100)|round(1) }}%"></i></span>
+          <b>{{ row.count }}</b>
+        </div>
+        {% else %}
+        <p class="ws-empty-copy">No cadence data yet.</p>
+        {% endfor %}
+        <p class="platform-side-note">{{ template_coverage }} of {{ kpis.total }} channels have a default template.</p>
+      </section>
+
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head"><div><span class="ws-metric-label">Structure</span><h2>Tier distribution</h2></div></div>
+        {% for row in tier_rows %}
+        <div class="platform-mix-row">
+          <span>{{ row.title }}</span>
+          <span class="platform-mix-bar"><i style="width: {{ (row.count / (kpis.total or 1) * 100)|round(1) }}%"></i></span>
+          <b>{{ row.count }}</b>
+        </div>
+        {% else %}
+        <p class="ws-empty-copy">No tiers configured.</p>
+        {% endfor %}
+      </section>
+
+      <section class="ws-panel ws-side-panel">
+        <div class="ws-side-head"><div><span class="ws-metric-label">Go to</span><h2>Quick links</h2></div></div>
+        <div class="platform-quick-links">
+          <a href="{{ url_for('scheduler', org_id=org_id) }}">Scheduler <span aria-hidden="true">→</span></a>
+          <a href="{{ url_for('metrics', org_id=org_id) }}">Metrics <span aria-hidden="true">→</span></a>
+          <a href="{{ url_for('knowledge', org_id=org_id) }}">Knowledge Hub <span aria-hidden="true">→</span></a>
+          <a href="{{ url_for('monthly_calendar', org_id=org_id) }}">Content Calendar <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+    </aside>
   </div>
 </div>
+
+<!-- Platform detail drawer -->
+<div id="platform-drawer" class="ws-drawer" aria-hidden="true">
+  <div class="ws-drawer-backdrop" data-close-platform-drawer></div>
+  <aside class="ws-drawer-panel platform-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="platform-drawer-title">
+    <header class="day-drawer-head">
+      <div class="day-drawer-heading">
+        <span class="ws-eyebrow">Channel</span>
+        <h2 id="platform-drawer-title">Platform</h2>
+        <span class="day-drawer-sub" id="platform-drawer-sub"></span>
+      </div>
+      <div class="day-drawer-head-actions">
+        <span class="ws-status level-muted" id="platform-drawer-state">—</span>
+        <button type="button" class="ws-icon-btn" id="platform-drawer-close" aria-label="Close platform details" title="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="day-drawer-scroll platform-drawer-scroll">
+      <section class="platform-drawer-section">
+        <h3>Channel identity</h3>
+        <div class="platform-detail-grid">
+          <div><span>Name</span><strong id="pd-name">—</strong></div>
+          <div><span>Format</span><strong id="pd-format">—</strong></div>
+          <div><span>Tier</span><strong id="pd-tier">—</strong></div>
+          <div><span>State</span><strong id="pd-active">—</strong></div>
+        </div>
+      </section>
+
+      <section class="platform-drawer-section">
+        <h3>Publishing configuration</h3>
+        <div class="platform-detail-grid">
+          <div><span>Frequency</span><strong id="pd-frequency">—</strong></div>
+          <div><span>Best time</span><strong id="pd-best-time">—</strong></div>
+        </div>
+        <p class="ws-empty-copy">Frequency and best time are managed in the scheduler configuration.</p>
+      </section>
+
+      <section class="platform-drawer-section">
+        <h3>Default content template</h3>
+        <label class="ws-field" for="pd-template">
+          <span>Template <small>Used when new tasks are generated</small></span>
+          <textarea id="pd-template" rows="6" placeholder="Write the default content template…"></textarea>
+        </label>
+        <div class="platform-template-actions">
+          <button type="button" class="ws-btn ws-btn-primary" id="pd-save-template">Save template</button>
+          <span class="ws-result-count" id="pd-template-state" aria-live="polite"></span>
+        </div>
+      </section>
+
+      <section class="platform-drawer-section">
+        <h3>Operational performance</h3>
+        <div class="platform-detail-grid platform-detail-grid-wide">
+          <div><span>Scheduled</span><strong id="pd-scheduled">0</strong></div>
+          <div><span>Completed</span><strong id="pd-completed">0</strong></div>
+          <div><span>Pending</span><strong id="pd-pending">0</strong></div>
+          <div><span>Next scheduled</span><strong id="pd-next">—</strong></div>
+          <div><span>Last completed</span><strong id="pd-last-completed">—</strong></div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="platform-drawer-actions">
+      <button type="button" class="ws-btn" id="pd-toggle">Pause channel</button>
+      <a class="ws-btn ws-btn-ghost" id="pd-tasks" href="{{ url_for('scheduler', org_id=org_id) }}">Open scheduled tasks</a>
+      <a class="ws-btn ws-btn-ghost" id="pd-calendar" href="{{ url_for('monthly_calendar', org_id=org_id) }}">View calendar</a>
+    </footer>
+  </aside>
+</div>
+
+<script type="application/json" id="platforms-data">{{ platforms|tojson }}</script>
+<script type="application/json" id="platforms-config">{{ {'scheduler': url_for('scheduler', org_id=org_id), 'calendar': url_for('monthly_calendar', org_id=org_id)}|tojson }}</script>
 {% endblock %}
 
 {% block scripts %}
-<script>
-document.querySelectorAll('.btn-toggle-platform').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const id = btn.dataset.id;
-    fetch('/api/platforms/' + id + '/toggle', { method: 'POST' })
-      .then(r => r.json())
-      .then(d => {
-        if (d.error) { showToast(d.error, 'error'); return; }
-        location.reload();
-      })
-      .catch(() => showToast('Could not update platform', 'error'));
-  });
-});
-</script>
+<script src="{{ url_for('static', filename='platforms.js') }}"></script>
 {% endblock %}
