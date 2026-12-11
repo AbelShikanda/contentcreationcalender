@@ -1,8 +1,30 @@
 import sys
 import os
 import io
+import json
+import re
+import sqlite3
+import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE_DIR)
+
+# Run the suite against a throwaway copy of the database so tests never mutate
+# the working workspace or leave generated tasks behind.
+_SOURCE_DB = os.path.join(BASE_DIR, "content.db")
+_TEST_DB = os.path.join(tempfile.gettempdir(), "content_calendar_pytest.db")
+if os.path.exists(_SOURCE_DB):
+    for _suffix in ("", "-wal", "-shm"):
+        try:
+            os.remove(_TEST_DB + _suffix)
+        except OSError:
+            pass
+    _src = sqlite3.connect(_SOURCE_DB, timeout=30)
+    _dst = sqlite3.connect(_TEST_DB)
+    _src.backup(_dst)
+    _dst.close()
+    _src.close()
+os.environ["CONTENT_DB_PATH"] = _TEST_DB
 
 import app as app_module
 
@@ -26,12 +48,17 @@ def test_root_redirects_to_dashboard():
 def test_org_switch_keeps_dashboard_as_default_destination():
     """Switching organizations should update the session used by the dashboard."""
     client = app_module.app.test_client()
-    resp = client.post("/api/orgs/switch", json={"org_id": 2})
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        org_ids = [r["id"] for r in db.execute("SELECT id FROM organizations ORDER BY id").fetchall()]
+    assert org_ids, "test database must contain at least one organization"
+    target = org_ids[-1]
+    resp = client.post("/api/orgs/switch", json={"org_id": target})
     assert resp.status_code == 200
-    assert resp.get_json()["org_id"] == 2
+    assert resp.get_json()["org_id"] == target
     root = client.get("/")
     assert root.status_code == 302
-    assert "/org/2/dashboard" in root.headers["Location"]
+    assert f"/org/{target}/dashboard" in root.headers["Location"]
 
 
 def test_api_task_get_returns_data():
@@ -42,9 +69,10 @@ def test_api_task_get_returns_data():
         db = app_module.get_db()
         task = db.execute("SELECT id FROM daily_tasks WHERE deleted = 0 LIMIT 1").fetchone()
     if task is None:
-        # Create one
-        resp = client.post("/api/tasks", json={"task_date": "2026-12-25", "platform_id": 1})
-        assert resp.status_code in (200, 409)
+        # Create one against a real platform in the selected organization.
+        platform_id = _first_org_platform()
+        resp = client.post("/api/tasks", json={"task_date": "2026-12-25", "platform_id": platform_id})
+        assert resp.status_code in (200, 409), resp.get_data(as_text=True)
         task_id = resp.get_json()["id"]
     else:
         task_id = task["id"]
@@ -70,7 +98,9 @@ def test_api_task_post_save_works():
         db = app_module.get_db()
         task = db.execute("SELECT id FROM daily_tasks WHERE deleted = 0 LIMIT 1").fetchone()
     if task is None:
-        resp = client.post("/api/tasks", json={"task_date": "2026-12-25", "platform_id": 1})
+        platform_id = _first_org_platform()
+        resp = client.post("/api/tasks", json={"task_date": "2026-12-25", "platform_id": platform_id})
+        assert resp.status_code in (200, 409), resp.get_data(as_text=True)
         task_id = resp.get_json()["id"]
     else:
         task_id = task["id"]
@@ -367,14 +397,14 @@ def test_knowledge_document_metadata_search_download_and_delete():
 def test_profile_partial_update_preserves_existing_fields():
     """Partial profile saves from Settings should not clear unrelated knowledge."""
     client = app_module.app.test_client()
-    before = client.get("/api/orgs/1/profile").get_json()["profile"]
+    before = client.get("/api/orgs/1/profile").get_json().get("profile") or {}
     original_email = before.get("contact_email", "")
     original_industry = before.get("industry", "")
     saved = client.post("/api/orgs/1/profile", json={"contact_email": "qa@example.com"})
     assert saved.status_code == 200
     after = client.get("/api/orgs/1/profile").get_json()["profile"]
     assert after["contact_email"] == "qa@example.com"
-    assert after["industry"] == original_industry
+    assert (after["industry"] or "") == original_industry
     client.post("/api/orgs/1/profile", json={"contact_email": original_email})
 
 
@@ -941,3 +971,196 @@ def test_intelligence_actions_and_idea_conversion_are_idempotent():
                 ),
             )
             db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Regression tests for the calendar progress + platform operations upgrade
+# ---------------------------------------------------------------------------
+
+def test_platform_workspace_reports_operational_counts():
+    """Platform KPIs and cards must match real database records."""
+    client = app_module.app.test_client()
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        org_id = 1
+        rows = db.execute(
+            "SELECT id, active, tier FROM platforms WHERE org_id = ? ORDER BY id", (org_id,)
+        ).fetchall()
+        total = len(rows)
+        active = sum(1 for r in rows if r["active"])
+        paused = total - active
+        tier1 = sum(1 for r in rows if (r["tier"] or "").lower().startswith("tier 1"))
+        today = app_module.date.today()
+        horizon = (today + app_module.timedelta(days=30)).isoformat()
+        scheduled_30 = db.execute(
+            "SELECT COUNT(*) AS c FROM daily_tasks "
+            "WHERE org_id = ? AND deleted = 0 AND task_date BETWEEN ? AND ?",
+            (org_id, today.isoformat(), horizon),
+        ).fetchone()["c"]
+
+    resp = client.get(f"/org/{org_id}/platforms")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+
+    def kpi(key):
+        match = re.search(r'data-platform-kpi="%s">(\d+)<' % key, body)
+        assert match, f"missing KPI {key}"
+        return int(match.group(1))
+
+    assert kpi("total") == total
+    assert kpi("active") == active
+    assert kpi("paused") == paused
+    assert kpi("tier1") == tier1
+    assert kpi("scheduled30") == scheduled_30
+
+    # Duplicate platform names must stay distinct by id.
+    for row in rows:
+        assert f'data-platform-id="{row["id"]}"' in body, f"platform {row['id']} missing"
+    assert len(re.findall(r'class="platform-card(?:\s|")', body)) == total
+    assert body.count("data-platform-manage") == total
+    assert "data-platform-delete" not in body
+    assert "Add platform" not in body
+
+
+def test_monthly_calendar_progress_payload_is_consistent():
+    """Day and month progress must agree with the rendered task payload."""
+    client = app_module.app.test_client()
+    resp = client.get("/org/1/monthly-calendar")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+
+    match = re.search(r'id="calendar-days-data">(.*?)</script>', body, re.S)
+    assert match, "calendar day payload missing"
+    days = json.loads(match.group(1))
+    assert days, "calendar should expose day data"
+
+    for day in days:
+        assert 0 <= day["pct"] <= 100
+        assert day["total"] == len(day["tasks"])
+        done = sum(1 for t in day["tasks"] if t["status"] == "done")
+        assert day["done"] == done
+        expected = int((done / day["total"]) * 100) if day["total"] else 0
+        assert day["pct"] == expected
+
+    total = sum(d["total"] for d in days)
+    done = sum(d["done"] for d in days)
+    month_pct = int((done / total) * 100) if total else 0
+
+    kpi_total = re.search(r'data-kpi="total">(\d+)<', body)
+    kpi_done = re.search(r'data-kpi="done">(\d+)<', body)
+    month = re.search(r'data-month-pct>(\d+)%<', body)
+    assert kpi_total and int(kpi_total.group(1)) == total
+    assert kpi_done and int(kpi_done.group(1)) == done
+    assert month and int(month.group(1)) == month_pct
+
+    for marker in ('class="cal-more"', "cal-quick-add", 'id="day-drawer"', "calendar.js"):
+        assert marker in body, f"missing calendar element: {marker}"
+
+
+def test_week_day_and_agenda_views_render_progress():
+    """Every calendar view must expose progress and the shared task drawer."""
+    client = app_module.app.test_client()
+
+    # Ensure today has tasks generated so agenda and day views are populated.
+    day_resp = client.get("/org/1/day")
+    assert day_resp.status_code == 200
+    day_body = day_resp.get_data(as_text=True)
+    assert "day-timeline-row" in day_body or "ws-empty-state" in day_body
+    assert "task-drawer" in day_body
+    assert "progressbar" in day_body
+
+    week = client.get("/org/1/calendar")
+    assert week.status_code == 200
+    week_body = week.get_data(as_text=True)
+    assert "week-cal-grid" in week_body
+    assert "cal-ring" in week_body
+    assert "task-drawer" in week_body
+
+    agenda = client.get("/org/1/agenda")
+    assert agenda.status_code == 200
+    agenda_body = agenda.get_data(as_text=True)
+    assert "agenda-groups" in agenda_body
+    assert "task-drawer" in agenda_body
+    if "agenda-group" in agenda_body:
+        assert "cal-ring" in agenda_body
+
+
+def test_past_date_move_is_rejected():
+    """Moving a task to a past date must fail and leave the task unchanged."""
+    client = app_module.app.test_client()
+    platform_id = _first_org_platform()
+    assert platform_id, "organization needs at least one active platform"
+    future = "2097-06-15"
+    created = client.post("/api/tasks", json={"task_date": future, "platform_id": platform_id})
+    assert created.status_code in (200, 409), created.get_data(as_text=True)
+    task_id = created.get_json()["id"]
+    try:
+        moved = client.post(f"/api/task/{task_id}", json={"task_date": "2000-01-01"})
+        assert moved.status_code == 409
+        assert "past" in moved.get_json()["error"].lower()
+        detail = client.get(f"/api/task/{task_id}").get_json()
+        assert detail["task_date"] == future
+    finally:
+        client.delete(f"/api/task/{task_id}")
+
+
+def test_platform_toggle_and_template_preserve_scheduled_tasks():
+    """Pausing a platform must not remove historical tasks; template saves roundtrip."""
+    client = app_module.app.test_client()
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        platform = db.execute(
+            "SELECT id, active, default_content FROM platforms "
+            "WHERE org_id = 1 AND active = 1 ORDER BY id LIMIT 1"
+        ).fetchone()
+        assert platform is not None
+        before = db.execute(
+            "SELECT COUNT(*) AS c FROM daily_tasks WHERE platform_id = ? AND deleted = 0",
+            (platform["id"],),
+        ).fetchone()["c"]
+    pid = platform["id"]
+    original_content = platform["default_content"]
+
+    saved = client.post(f"/api/platforms/{pid}/template", json={"default_content": original_content})
+    assert saved.status_code == 200
+    assert saved.get_json()["ok"] is True
+
+    paused = client.post(f"/api/platforms/{pid}/toggle")
+    assert paused.status_code == 200
+    assert paused.get_json()["active"] == 0
+    with app_module.app.app_context():
+        after = app_module.get_db().execute(
+            "SELECT COUNT(*) AS c FROM daily_tasks WHERE platform_id = ? AND deleted = 0",
+            (pid,),
+        ).fetchone()["c"]
+    assert after == before, "pausing must not delete existing tasks"
+
+    resumed = client.post(f"/api/platforms/{pid}/toggle")
+    assert resumed.status_code == 200
+    assert resumed.get_json()["active"] == 1
+
+
+def test_platform_data_is_org_scoped():
+    """Platform operational data must never leak across organizations."""
+    client = app_module.app.test_client()
+    name = "QA Isolation Org " + str(os.getpid())
+    created = client.post("/api/orgs", json={"name": name})
+    assert created.status_code == 200, created.get_data(as_text=True)
+    temp_id = created.get_json()["id"]
+    try:
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            temp_platforms = [
+                r["id"] for r in db.execute(
+                    "SELECT id FROM platforms WHERE org_id = ?", (temp_id,)
+                ).fetchall()
+            ]
+        assert temp_platforms
+        org1_body = client.get("/org/1/platforms").get_data(as_text=True)
+        for pid in temp_platforms:
+            assert f'data-platform-id="{pid}"' not in org1_body
+        temp_body = client.get(f"/org/{temp_id}/platforms").get_data(as_text=True)
+        for pid in temp_platforms:
+            assert f'data-platform-id="{pid}"' in temp_body
+    finally:
+        client.delete(f"/api/orgs/{temp_id}")
