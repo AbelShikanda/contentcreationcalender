@@ -1061,7 +1061,12 @@ def test_week_day_and_agenda_views_render_progress():
     """Every calendar view must expose progress and the shared task drawer."""
     client = app_module.app.test_client()
 
-    # Ensure today has tasks generated so agenda and day views are populated.
+    # Generation is explicit now; create the next 7 days for this org.
+    generated = client.post(
+        "/api/generate-week", json={"start": app_module.date.today().isoformat()}
+    )
+    assert generated.status_code == 200, generated.get_data(as_text=True)
+
     day_resp = client.get("/org/1/day")
     assert day_resp.status_code == 200
     day_body = day_resp.get_data(as_text=True)
@@ -1083,6 +1088,29 @@ def test_week_day_and_agenda_views_render_progress():
     assert "task-drawer" in agenda_body
     if "agenda-group" in agenda_body:
         assert "cal-ring" in agenda_body
+
+
+def test_calendar_views_do_not_autogenerate_tasks():
+    """Loading calendar pages must not silently create tasks."""
+    client = app_module.app.test_client()
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        before = db.execute("SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = 1").fetchone()["c"]
+
+    for path in (
+        "/org/1/dashboard",
+        "/org/1/monthly-calendar",
+        "/org/1/calendar",
+        "/org/1/day",
+        "/org/1/scheduler",
+    ):
+        resp = client.get(path)
+        assert resp.status_code == 200, f"{path} returned {resp.status_code}"
+
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        after = db.execute("SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = 1").fetchone()["c"]
+    assert after == before, "page loads must not auto-generate schedules"
 
 
 def test_past_date_move_is_rejected():

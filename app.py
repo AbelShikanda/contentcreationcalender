@@ -1076,7 +1076,6 @@ def dashboard(org_id):
     today = date.today()
     today_iso = today.isoformat()
     week_end = (today + timedelta(days=7)).isoformat()
-    ensure_tasks_for_date(org_id, today_iso)
 
     def count(sql, params):
         row = db.execute(sql, params).fetchone()
@@ -1548,7 +1547,6 @@ def day_view(org_id):
         selected = parse_iso_date(request.args.get("date") or date.today().isoformat(), "date")
     except ValueError:
         selected = date.today()
-    ensure_tasks_for_date(org_id, selected.isoformat())
     rows = db.execute(
         """
         SELECT dt.id, dt.task_date, dt.status, dt.title, dt.content, dt.link, dt.notes,
@@ -1616,12 +1614,6 @@ def monthly_calendar(org_id, year=None, month=None):
         last = date(year, month + 1, 1) - timedelta(days=1)
         next_month = date(year, month + 1, 1)
     prev_month = first - timedelta(days=1)
-
-    # ensure tasks exist for every day in month
-    d = first
-    while d <= last:
-        ensure_tasks_for_date(org_id, d.isoformat())
-        d += timedelta(days=1)
 
     rows = db.execute(
         """
@@ -1756,7 +1748,6 @@ def calendar(org_id):
     days = []
     for i in range(7):
         d = start + timedelta(days=i)
-        ensure_tasks_for_date(org_id, d.isoformat())
         rows = (
             db.execute(
                 """
@@ -1942,10 +1933,6 @@ def scheduler(org_id):
         return redirect(url_for("index"))
     session["org_id"] = org_id
     start_d, end_d = _scheduler_range(request.args)
-    cur = start_d
-    while cur <= end_d:
-        ensure_tasks_for_date(org_id, cur.isoformat())
-        cur += timedelta(days=1)
     payload = _scheduler_payload(org_id, start_d, end_d)
     platforms = db.execute(
         "SELECT * FROM platforms WHERE org_id = ? ORDER BY tier, name",
