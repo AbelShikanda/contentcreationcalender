@@ -5563,7 +5563,7 @@ body.day-drawer-open, body.platform-drawer-open { overflow: hidden; }
 .agenda-group:last-of-type { border-bottom: 0; }
 .agenda-group-head {
   position: sticky;
-  top: 0;
+  top: 64px;
   z-index: 3;
   display: flex;
   align-items: center;

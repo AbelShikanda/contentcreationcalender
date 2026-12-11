@@ -14,7 +14,7 @@
       <div class="cal-hero-meta">
         <span class="cal-meta-item">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7 15.3 7M8.7 13.3l6.6 3.7"/></svg>
-          {{ kpis.active }} active channel{{ '' if kpis.active == 1 else 's' }}
+          <span id="platform-hero-active">{{ kpis.active }} active channel{{ '' if kpis.active == 1 else 's' }}</span>
         </span>
         <span class="cal-meta-item"><span class="ws-status level-muted">{{ kpis.total }} configured</span></span>
       </div>

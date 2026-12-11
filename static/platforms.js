@@ -143,6 +143,10 @@
     set('active', active);
     set('paused', total - active);
     set('tier1', tier1);
+    const hero = document.getElementById('platform-hero-active');
+    if (hero) {
+      hero.textContent = active + ' active channel' + (active === 1 ? '' : 's');
+    }
   }
 
   // ---- Toggle / template -------------------------------------------------
