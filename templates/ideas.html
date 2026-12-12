@@ -143,18 +143,137 @@
         <div class="ws-form-grid">
           <label class="ws-field"><span>Status</span><select id="idea-status"><option value="idea">Idea</option><option value="in-progress">In review</option><option value="approved">Approved</option><option value="scheduled">Scheduled</option><option value="published">Published</option><option value="archived">Archived</option></select></label>
           <label class="ws-field"><span>Priority</span><select id="idea-priority"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
-          <label class="ws-field"><span>Pillar</span><input type="text" id="idea-pillar" placeholder="Content pillar" list="idea-pillar-options"><datalist id="idea-pillar-options">{% for pillar in pillars %}<option value="{{ pillar }}"></option>{% endfor %}</datalist></label>
+          <div class="ws-field idea-multiselect" data-multiselect="pillar">
+            <span>Pillars</span>
+            <button type="button" class="idea-multiselect-toggle" data-multiselect-toggle aria-expanded="false">
+              <span data-multiselect-label>Select pillars</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="idea-multiselect-panel" data-multiselect-panel hidden>
+              <input type="search" class="idea-multiselect-search" data-multiselect-search placeholder="Search pillars" autocomplete="off">
+              <div class="idea-multiselect-options" data-multiselect-options></div>
+              <div class="idea-multiselect-add">
+                <input type="text" data-multiselect-custom placeholder="Add a custom pillar" autocomplete="off">
+                <button type="button" class="ws-btn ws-btn-ghost" data-multiselect-add>Add</button>
+              </div>
+              <button type="button" class="ws-text-link idea-multiselect-clear" data-multiselect-clear>Clear all</button>
+            </div>
+            <div class="idea-multiselect-chips" data-multiselect-chips></div>
+            <input type="hidden" id="idea-pillar" value="">
+          </div>
           <label class="ws-field"><span>Platform</span><select id="idea-platform"><option value="">No platform</option>{% for p in platforms %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label>
-          <label class="ws-field"><span>Format</span><input type="text" id="idea-format" placeholder="e.g. Carousel, long-form"></label>
+          <div class="ws-field idea-multiselect" data-multiselect="format">
+            <span>Formats</span>
+            <button type="button" class="idea-multiselect-toggle" data-multiselect-toggle aria-expanded="false">
+              <span data-multiselect-label>Select formats</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="idea-multiselect-panel" data-multiselect-panel hidden>
+              <input type="search" class="idea-multiselect-search" data-multiselect-search placeholder="Search formats" autocomplete="off">
+              <div class="idea-multiselect-options" data-multiselect-options></div>
+              <div class="idea-multiselect-add">
+                <input type="text" data-multiselect-custom placeholder="Add a custom format" autocomplete="off">
+                <button type="button" class="ws-btn ws-btn-ghost" data-multiselect-add>Add</button>
+              </div>
+              <button type="button" class="ws-text-link idea-multiselect-clear" data-multiselect-clear>Clear all</button>
+            </div>
+            <div class="idea-multiselect-chips" data-multiselect-chips></div>
+            <input type="hidden" id="idea-format" value="">
+          </div>
           <label class="ws-field"><span>Target date</span><input type="date" id="idea-target-date"></label>
-          <label class="ws-field"><span>Audience</span><input type="text" id="idea-audience" placeholder="Who is this for?"></label>
-          <label class="ws-field"><span>Campaign</span><input type="text" id="idea-campaign" placeholder="Campaign or series"></label>
         </div>
         <div class="ws-form-grid">
-          <label class="ws-field"><span>Objective</span><textarea id="idea-objective" rows="2" placeholder="What should this achieve?"></textarea></label>
-          <label class="ws-field"><span>Creative angle</span><textarea id="idea-angle" rows="2" placeholder="The hook, POV, or structure"></textarea></label>
+          <div class="ws-field idea-multiselect" data-multiselect="audience">
+            <span>Audience</span>
+            <button type="button" class="idea-multiselect-toggle" data-multiselect-toggle aria-expanded="false">
+              <span data-multiselect-label>Select audiences</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="idea-multiselect-panel" data-multiselect-panel hidden>
+              <input type="search" class="idea-multiselect-search" data-multiselect-search placeholder="Search audiences" autocomplete="off">
+              <div class="idea-multiselect-options" data-multiselect-options></div>
+              <div class="idea-multiselect-add">
+                <input type="text" data-multiselect-custom placeholder="Add a custom audience" autocomplete="off">
+                <button type="button" class="ws-btn ws-btn-ghost" data-multiselect-add>Add</button>
+              </div>
+              <button type="button" class="ws-text-link idea-multiselect-clear" data-multiselect-clear>Clear all</button>
+            </div>
+            <div class="idea-multiselect-chips" data-multiselect-chips></div>
+            <input type="hidden" id="idea-audience" value="">
+          </div>
+          <div class="ws-field idea-multiselect" data-multiselect="campaign">
+            <span>Campaigns</span>
+            <button type="button" class="idea-multiselect-toggle" data-multiselect-toggle aria-expanded="false">
+              <span data-multiselect-label>Select campaigns</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="idea-multiselect-panel" data-multiselect-panel hidden>
+              <input type="search" class="idea-multiselect-search" data-multiselect-search placeholder="Search campaigns" autocomplete="off">
+              <div class="idea-multiselect-options" data-multiselect-options></div>
+              <div class="idea-multiselect-add">
+                <input type="text" data-multiselect-custom placeholder="Add a custom campaign" autocomplete="off">
+                <button type="button" class="ws-btn ws-btn-ghost" data-multiselect-add>Add</button>
+              </div>
+              <button type="button" class="ws-text-link idea-multiselect-clear" data-multiselect-clear>Clear all</button>
+            </div>
+            <div class="idea-multiselect-chips" data-multiselect-chips></div>
+            <input type="hidden" id="idea-campaign" value="">
+          </div>
         </div>
-        <label class="ws-field"><span>Tags</span><input type="text" id="idea-tags" placeholder="Comma-separated tags"></label>
+        <div class="ws-field idea-multiselect" data-multiselect="objective">
+          <span>Objectives</span>
+          <button type="button" class="idea-multiselect-toggle" data-multiselect-toggle aria-expanded="false">
+            <span data-multiselect-label>Select objectives</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="idea-multiselect-panel" data-multiselect-panel hidden>
+            <input type="search" class="idea-multiselect-search" data-multiselect-search placeholder="Search objectives" autocomplete="off">
+            <div class="idea-multiselect-options" data-multiselect-options></div>
+            <div class="idea-multiselect-add">
+              <input type="text" data-multiselect-custom placeholder="Add a custom objective" autocomplete="off">
+              <button type="button" class="ws-btn ws-btn-ghost" data-multiselect-add>Add</button>
+            </div>
+            <button type="button" class="ws-text-link idea-multiselect-clear" data-multiselect-clear>Clear all</button>
+          </div>
+          <div class="idea-multiselect-chips" data-multiselect-chips></div>
+          <input type="hidden" id="idea-objective" value="">
+        </div>
+        <div class="ws-field idea-multiselect" data-multiselect="angle">
+          <span>Creative angles</span>
+          <button type="button" class="idea-multiselect-toggle" data-multiselect-toggle aria-expanded="false">
+            <span data-multiselect-label>Select creative angles</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="idea-multiselect-panel" data-multiselect-panel hidden>
+            <input type="search" class="idea-multiselect-search" data-multiselect-search placeholder="Search creative angles" autocomplete="off">
+            <div class="idea-multiselect-options" data-multiselect-options></div>
+            <div class="idea-multiselect-add">
+              <input type="text" data-multiselect-custom placeholder="Add a custom angle" autocomplete="off">
+              <button type="button" class="ws-btn ws-btn-ghost" data-multiselect-add>Add</button>
+            </div>
+            <button type="button" class="ws-text-link idea-multiselect-clear" data-multiselect-clear>Clear all</button>
+          </div>
+          <div class="idea-multiselect-chips" data-multiselect-chips></div>
+          <input type="hidden" id="idea-angle" value="">
+        </div>
+        <div class="ws-field idea-multiselect" data-multiselect="tags">
+          <span>Tags</span>
+          <button type="button" class="idea-multiselect-toggle" data-multiselect-toggle aria-expanded="false">
+            <span data-multiselect-label>Select tags</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="idea-multiselect-panel" data-multiselect-panel hidden>
+            <input type="search" class="idea-multiselect-search" data-multiselect-search placeholder="Search tags" autocomplete="off">
+            <div class="idea-multiselect-options" data-multiselect-options></div>
+            <div class="idea-multiselect-add">
+              <input type="text" data-multiselect-custom placeholder="Add a custom tag" autocomplete="off">
+              <button type="button" class="ws-btn ws-btn-ghost" data-multiselect-add>Add</button>
+            </div>
+            <button type="button" class="ws-text-link idea-multiselect-clear" data-multiselect-clear>Clear all</button>
+          </div>
+          <div class="idea-multiselect-chips" data-multiselect-chips></div>
+          <input type="hidden" id="idea-tags" value="">
+        </div>
         <label class="ws-field"><span>Notes</span><textarea id="idea-notes" rows="3" placeholder="Working notes, references, or constraints"></textarea></label>
         <label class="ws-field"><span>Review notes</span><textarea id="idea-review-notes" rows="2" placeholder="Approval or review feedback"></textarea></label>
         <p class="ws-form-error" id="idea-form-error"></p>

@@ -900,6 +900,33 @@ def test_ideas_api_crud_filters_and_content_handoff():
             db.commit()
 
 
+def test_idea_drawer_fields_can_be_saved_after_creation():
+    """All planning fields, including pillars and formats, persist for editable ideas."""
+    client = app_module.app.test_client()
+    idea_id = _create_test_idea(
+        client, "Editable idea drawer fields",
+        "A draft used to verify the idea drawer saves every planning field.",
+        tags="original",
+    )
+    try:
+        payload = {
+            "target_audience": "Small business owners, Operations managers",
+            "campaign": "Brand awareness, Customer education",
+            "objective": "Build trust and credibility, Educate the audience",
+            "content_angle": "How-to / tutorial, Myth vs. reality",
+            "tags": "Operations, Customer service, Tips",
+            "pillar": "SME Growth, Operations",
+            "format": "Carousel, Video",
+        }
+        saved = client.post(f"/api/ideas/{idea_id}", json=payload)
+        assert saved.status_code == 200, saved.get_data(as_text=True)
+        idea = saved.get_json()["idea"]
+        for field, expected in payload.items():
+            assert idea[field] == expected
+    finally:
+        _delete_test_idea(client, idea_id)
+
+
 def test_intelligence_actions_and_idea_conversion_are_idempotent():
     """Signal actions update state and match-to-idea conversion is deduplicated."""
     client = app_module.app.test_client()

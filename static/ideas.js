@@ -56,6 +56,102 @@
 
   const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 };
 
+  const MULTI_OPTIONS = {
+    audience: [
+      'Small business owners', 'Startup founders', 'SME decision-makers', 'Enterprise leaders',
+      'Marketing managers', 'Brand managers', 'Content creators', 'Social media managers',
+      'Operations managers', 'Customer support leaders', 'Sales teams', 'Product managers',
+      'Project managers', 'Developers and engineers', 'IT leaders', 'Creative directors',
+      'Designers', 'Hospitality owners', 'Hotel and guesthouse managers', 'Tourism operators',
+      'Travel planners', 'Travel agents', 'Tour operators', 'Retail store owners',
+      'Restaurant owners', 'E-commerce sellers', 'Print shop owners', 'Event planners',
+      'Corporate clients', 'Agencies', 'Freelancers', 'Finance teams', 'HR and people teams',
+      'Procurement teams', 'Existing clients', 'Prospective clients', 'Partners and resellers',
+      'Investors and stakeholders', 'Local community', 'Students and early-career professionals',
+      'Non-profit teams', 'Hospitality guests', 'General public'
+    ],
+    campaign: [
+      'Brand awareness', 'Lead generation', 'Product launch', 'Service launch', 'Feature spotlight',
+      'Seasonal promotion', 'Holiday campaign', 'Customer retention', 'Re-engagement',
+      'Referral program', 'Community building', 'Event promotion', 'Webinar or workshop',
+      'Case study series', 'Testimonial series', 'Behind the scenes', 'Hiring and employer brand',
+      'Partnership announcement', 'Sustainability initiative', 'Thought leadership',
+      'Sales enablement', 'Website relaunch', 'Newsletter series', 'Social proof series',
+      'Local market expansion', 'New market entry', 'Customer education', 'Onboarding series',
+      'Loyalty program', 'Reputation management', 'Print promotion', 'Open day',
+      'Destination campaign', 'Guest experience', 'Familiarisation trip'
+    ],
+    objective: [
+      'Build brand awareness', 'Generate qualified leads', 'Drive website traffic',
+      'Increase engagement', 'Educate the audience', 'Build trust and credibility',
+      'Position as an industry expert', 'Announce a launch', 'Generate sales',
+      'Increase sign-ups', 'Drive event attendance', 'Grow followers', 'Nurture existing leads',
+      'Retain customers', 'Reactivate lapsed customers', 'Encourage referrals',
+      'Collect testimonials', 'Showcase customer results', 'Attract talent',
+      'Support a partnership', 'Shape public perception', 'Address common objections',
+      'Explain a complex topic', 'Promote a limited offer', 'Build community',
+      'Increase newsletter subscribers', 'Drive downloads', 'Encourage user-generated content',
+      'Support product adoption', 'Improve customer satisfaction'
+    ],
+    angle: [
+      'How-to / tutorial', 'Step-by-step guide', 'Myth vs. reality', 'Before and after',
+      'Problem and solution', 'Case study', 'Customer story', 'Behind the scenes',
+      'Day in the life', 'Lessons learned', 'Common mistakes', 'Checklist', 'Quick tips',
+      'Deep dive', 'Contrarian point of view', 'Expert interview', 'Founder point of view',
+      'Data and stats breakdown', 'Trend analysis', 'Comparison', 'FAQ', 'Q&A',
+      'Storytelling narrative', 'Listicle', 'Carousel explainer', 'Visual breakdown',
+      'Infographic', 'Poll or question', 'Live session', 'Challenge series', 'Teaser',
+      'Announcement', 'Recap', 'Roundup', 'Glossary explainer', 'Tool recommendation',
+      'Template or resource', 'Predictions', 'Lessons from a failure', 'Client spotlight'
+    ],
+    tags: [
+      'AI', 'Automation', 'Software', 'Web development', 'Mobile apps', 'Cloud',
+      'Cybersecurity', 'Data', 'Analytics', 'Productivity', 'Operations', 'Customer service',
+      'Marketing', 'Branding', 'Design', 'Content marketing', 'SEO', 'Social media',
+      'Email marketing', 'Paid ads', 'Sales', 'Strategy', 'Leadership', 'Hiring', 'Finance',
+      'Sustainability', 'Hospitality', 'Tourism', 'Travel', 'Retail', 'E-commerce',
+      'Food and beverage', 'Local business', 'Startups', 'SMEs', 'Enterprise', 'Partnerships',
+      'Customer stories', 'Case studies', 'Events', 'Webinars', 'Launches', 'Behind the scenes',
+      'Tips', 'Tutorials', 'Trends', 'Research', 'Community', 'Announcements', 'Promotions',
+      'Seasonal', 'Print production', 'Signage', 'Packaging', 'Accommodation', 'Bookings',
+      'Itineraries', 'Destination marketing', 'Hospitality technology', 'Travel technology'
+    ],
+    pillar: [
+      'SME Growth', 'Operations', 'Customer Experience', 'Product and Services',
+      'Industry Insights', 'Behind the Scenes', 'Company Culture', 'Education and How-To',
+      'Case Studies', 'News and Trends', 'Technology', 'AI and Automation', 'Marketing',
+      'Brand and Design', 'Sales and Growth', 'Sustainability', 'Hospitality', 'Tourism',
+      'Local Community', 'Events', 'Leadership', 'Finance', 'Security', 'Data and Analytics',
+      'Partnerships', 'Customer Stories', 'Workplace', 'Innovation'
+    ],
+    format: [
+      'Text post', 'Short caption', 'Long-form article', 'Carousel', 'Single image',
+      'Image series', 'Infographic', 'Video', 'Short video / Reel', 'YouTube video',
+      'Story', 'Poll', 'Question', 'Quote card', 'Meme', 'Newsletter', 'Email',
+      'Blog post', 'Case study', 'Whitepaper', 'Guide / ebook', 'Checklist', 'Template',
+      'Live stream', 'Webinar', 'Podcast episode', 'Press release', 'Event page',
+      'Landing page', 'Thread', 'Comment / reply', 'Announcement', 'Recap', 'Roundup',
+      'Tutorial'
+    ]
+  };
+
+  const MULTI_CONFIG = {
+    audience: { input: 'idea-audience', empty: 'Select audiences', search: 'Search audiences', custom: 'Add a custom audience' },
+    campaign: { input: 'idea-campaign', empty: 'Select campaigns', search: 'Search campaigns', custom: 'Add a custom campaign' },
+    objective: { input: 'idea-objective', empty: 'Select objectives', search: 'Search objectives', custom: 'Add a custom objective' },
+    angle: { input: 'idea-angle', empty: 'Select creative angles', search: 'Search creative angles', custom: 'Add a custom angle' },
+    tags: { input: 'idea-tags', empty: 'Select tags', search: 'Search tags', custom: 'Add a custom tag' },
+    pillar: { input: 'idea-pillar', empty: 'Select pillars', search: 'Search pillars', custom: 'Add a custom pillar' },
+    format: { input: 'idea-format', empty: 'Select formats', search: 'Search formats', custom: 'Add a custom format' }
+  };
+
+  const multiCustom = {
+    audience: [], campaign: [], objective: [], angle: [], tags: [], pillar: [], format: []
+  };
+
+  MULTI_OPTIONS.pillar = Array.from(new Set([...(state.pillars || []), ...MULTI_OPTIONS.pillar])).filter(Boolean);
+
+
   function esc(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -110,6 +206,224 @@
     return platform ? platform.name : '';
   }
 
+  function splitMulti(value) {
+    return String(value == null ? '' : value)
+      .split(/[\n,;]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  function joinMulti(values) {
+    const seen = new Set();
+    const out = [];
+    values.forEach((value) => {
+      const key = String(value || '').toLowerCase();
+      if (value && !seen.has(key)) {
+        seen.add(key);
+        out.push(value);
+      }
+    });
+    return out.join(', ');
+  }
+
+  function multiContainer(name) {
+    return qsa('[data-multiselect]').find((el) => el.dataset.multiselect === name) || null;
+  }
+
+  function multiInput(name) {
+    const config = MULTI_CONFIG[name];
+    return config ? $(config.input) : null;
+  }
+
+  function multiValues(name) {
+    const input = multiInput(name);
+    return input ? splitMulti(input.value) : [];
+  }
+
+  function allMultiOptions(name) {
+    const seen = new Set();
+    const options = [];
+    (MULTI_OPTIONS[name] || []).concat(multiCustom[name] || []).forEach((option) => {
+      const key = String(option || '').toLowerCase();
+      if (option && !seen.has(key)) {
+        seen.add(key);
+        options.push(option);
+      }
+    });
+    return options;
+  }
+
+  function addCustomOptions(name, values) {
+    const known = new Set(allMultiOptions(name).map((item) => item.toLowerCase()));
+    values.forEach((value) => {
+      const clean = String(value || '').replace(/[,;]+/g, ' ').trim();
+      const key = clean.toLowerCase();
+      if (clean && !known.has(key)) {
+        multiCustom[name].push(clean);
+        known.add(key);
+      }
+    });
+  }
+
+  function setMultiValues(name, value) {
+    const input = multiInput(name);
+    if (input) input.value = joinMulti(splitMulti(value));
+    addCustomOptions(name, splitMulti(value));
+    const container = multiContainer(name);
+    if (container) renderMulti(container);
+  }
+
+  function updateMultiFromCheckboxes(container) {
+    const name = container.dataset.multiselect;
+    const checked = qsa('[data-multiselect-option]:checked', container).map((input) => input.value);
+    const input = multiInput(name);
+    if (input) input.value = joinMulti(checked);
+    renderMultiChips(container);
+    updateMultiLabel(container);
+  }
+
+  function renderMultiChips(container) {
+    const name = container.dataset.multiselect;
+    const host = container.querySelector('[data-multiselect-chips]');
+    if (!host) return;
+    host.innerHTML = multiValues(name).map((value) => (
+      '<span class="idea-multiselect-chip">' + esc(value) +
+        '<button type="button" data-multiselect-remove="' + esc(value) + '" aria-label="Remove ' + esc(value) + '">&times;</button>' +
+      '</span>'
+    )).join('');
+  }
+
+  function updateMultiLabel(container) {
+    const name = container.dataset.multiselect;
+    const config = MULTI_CONFIG[name] || {};
+    const label = container.querySelector('[data-multiselect-label]');
+    const values = multiValues(name);
+    if (label) {
+      label.textContent = values.length === 0
+        ? (config.empty || 'Select options')
+        : (values.length === 1 ? values[0] : values.length + ' selected');
+    }
+  }
+
+  function renderMultiOptions(container) {
+    const name = container.dataset.multiselect;
+    const host = container.querySelector('[data-multiselect-options]');
+    if (!host) return;
+    const selected = new Set(multiValues(name).map((item) => item.toLowerCase()));
+    host.innerHTML = allMultiOptions(name).map((option) => (
+      '<label class="idea-multiselect-option">' +
+        '<input type="checkbox" data-multiselect-option value="' + esc(option) + '"' + (selected.has(option.toLowerCase()) ? ' checked' : '') + '>' +
+        '<span>' + esc(option) + '</span>' +
+      '</label>'
+    )).join('');
+  }
+
+  function filterMultiOptions(container, query) {
+    const needle = norm(query);
+    qsa('.idea-multiselect-option', container).forEach((option) => {
+      option.hidden = Boolean(needle) && !norm(option.textContent).includes(needle);
+    });
+  }
+
+  function renderMulti(container) {
+    renderMultiOptions(container);
+    renderMultiChips(container);
+    updateMultiLabel(container);
+    const search = container.querySelector('[data-multiselect-search]');
+    if (search) filterMultiOptions(container, search.value);
+  }
+
+  function closeMultiPanels(except) {
+    qsa('[data-multiselect]').forEach((container) => {
+      if (container === except) return;
+      const panel = container.querySelector('[data-multiselect-panel]');
+      const toggle = container.querySelector('[data-multiselect-toggle]');
+      if (panel) panel.hidden = true;
+      if (toggle) toggle.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function initMultiSelects() {
+    qsa('[data-multiselect]').forEach((container) => {
+      const name = container.dataset.multiselect;
+      const config = MULTI_CONFIG[name];
+      if (!config) return;
+      const toggle = container.querySelector('[data-multiselect-toggle]');
+      const panel = container.querySelector('[data-multiselect-panel]');
+      const search = container.querySelector('[data-multiselect-search]');
+      const custom = container.querySelector('[data-multiselect-custom]');
+      const add = container.querySelector('[data-multiselect-add]');
+      const clear = container.querySelector('[data-multiselect-clear]');
+      if (search) search.placeholder = config.search;
+      if (custom) custom.placeholder = config.custom;
+      if (toggle && panel) {
+        toggle.addEventListener('click', () => {
+          const opening = panel.hidden;
+          closeMultiPanels(container);
+          panel.hidden = !opening;
+          toggle.setAttribute('aria-expanded', opening ? 'true' : 'false');
+          if (opening && search) {
+            search.value = '';
+            filterMultiOptions(container, '');
+            search.focus();
+          }
+        });
+      }
+      container.addEventListener('change', (event) => {
+        if (event.target.matches('[data-multiselect-option]')) updateMultiFromCheckboxes(container);
+      });
+      container.addEventListener('click', (event) => {
+        const remove = event.target.closest('[data-multiselect-remove]');
+        if (!remove) return;
+        const input = multiInput(name);
+        const value = remove.dataset.multiselectRemove;
+        if (input) input.value = joinMulti(multiValues(name).filter((item) => item !== value));
+        renderMulti(container);
+        event.preventDefault();
+      });
+      if (search) search.addEventListener('input', () => filterMultiOptions(container, search.value));
+      if (add && custom) {
+        const addCustom = () => {
+          const value = String(custom.value || '').replace(/[,;]+/g, ' ').trim();
+          if (!value) return;
+          addCustomOptions(name, [value]);
+          const input = multiInput(name);
+          if (input) input.value = joinMulti(multiValues(name).concat([value]));
+          custom.value = '';
+          renderMulti(container);
+        };
+        add.addEventListener('click', addCustom);
+        custom.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            addCustom();
+          }
+        });
+      }
+      if (clear) {
+        clear.addEventListener('click', () => {
+          const input = multiInput(name);
+          if (input) input.value = '';
+          renderMulti(container);
+        });
+      }
+      setMultiValues(name, multiInput(name) ? multiInput(name).value : '');
+    });
+    document.addEventListener('click', (event) => {
+      if (!event.target.closest('[data-multiselect]')) closeMultiPanels();
+    });
+  }
+
+  function syncAllMultiSelects() {
+    Object.keys(MULTI_CONFIG).forEach((name) => {
+      const input = multiInput(name);
+      const container = multiContainer(name);
+      if (!container) return;
+      addCustomOptions(name, splitMulti(input ? input.value : ''));
+      renderMulti(container);
+    });
+  }
+
   function filteredIdeas() {
     const query = norm(state.query);
     return state.ideas.filter((idea) => {
@@ -120,7 +434,7 @@
         ].join(' '));
         if (!haystack.includes(query)) return false;
       }
-      if (state.pillar && idea.pillar !== state.pillar) return false;
+      if (state.pillar && !splitMulti(idea.pillar).includes(state.pillar)) return false;
       if (state.priority && idea.priority !== state.priority) return false;
       if (state.source && idea.source_kind !== state.source) return false;
       return true;
@@ -172,13 +486,19 @@
   }
 
   function refreshPillarOptions() {
-    state.pillars = Array.from(new Set(state.ideas.map((idea) => idea.pillar).filter(Boolean))).sort();
+    const known = new Set(state.pillars || []);
+    state.ideas.forEach((idea) => splitMulti(idea.pillar).forEach((pillar) => known.add(pillar)));
+    state.pillars = Array.from(known).filter(Boolean).sort((a, b) => a.localeCompare(b));
     const select = $('ideas-pillar-filter');
     if (select) {
       const current = select.value;
       select.innerHTML = '<option value="">All pillars</option>' + state.pillars.map((pillar) => '<option value="' + esc(pillar) + '">' + esc(pillar) + '</option>').join('');
       select.value = state.pillars.includes(current) ? current : '';
+      if (!select.value) state.pillar = '';
     }
+    MULTI_OPTIONS.pillar = Array.from(new Set([...(MULTI_OPTIONS.pillar || []), ...state.pillars])).filter(Boolean);
+    const container = multiContainer('pillar');
+    if (container) renderMulti(container);
   }
 
   function cardHTML(idea) {
@@ -186,6 +506,8 @@
     const date = idea.target_date ? formatDate(idea.target_date) : '';
     const linkedCount = Number(idea.linked_task_count || (idea.converted_task_id ? 1 : 0));
     const converted = linkedCount ? '<span class="idea-card-linked">' + linkedCount + ' linked task' + (linkedCount === 1 ? '' : 's') + '</span>' : '';
+    const pillars = splitMulti(idea.pillar);
+    const formats = splitMulti(idea.format);
     return '' +
       '<article class="idea-card" draggable="true" data-id="' + idea.id + '" data-stage="' + stageKey(idea) + '">' +
         '<div class="idea-card-top">' +
@@ -199,9 +521,9 @@
         '<h3>' + esc(idea.title || 'Untitled idea') + '</h3>' +
         (idea.description ? '<p>' + esc(idea.description.slice(0, 150)) + '</p>' : '') +
         '<div class="idea-card-chips">' +
-          (idea.pillar ? '<span class="ws-chip">' + esc(idea.pillar) + '</span>' : '') +
+          pillars.slice(0, 3).map((pillar) => '<span class="ws-chip">' + esc(pillar) + '</span>').join('') +
           (platform ? '<span class="ws-chip ws-chip-muted">' + esc(platform) + '</span>' : '') +
-          (idea.format ? '<span class="ws-chip ws-chip-muted">' + esc(idea.format) + '</span>' : '') +
+          formats.slice(0, 2).map((format) => '<span class="ws-chip ws-chip-muted">' + esc(format) + '</span>').join('') +
         '</div>' +
         '<footer class="idea-card-foot">' +
           '<span class="idea-card-date">' + (date ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>' + esc(date) : 'No target date') + '</span>' +
@@ -445,6 +767,7 @@
       const el = $(id);
       if (el) el.value = values[id] == null ? '' : values[id];
     });
+    syncAllMultiSelects();
     const error = $('idea-form-error');
     if (error) error.textContent = '';
     const sourceBanner = $('idea-source-banner');
@@ -475,7 +798,10 @@
     const generatePackage = $('idea-generate-package');
     if (generatePackage) generatePackage.disabled = isNew;
     const save = $('idea-save');
-    if (save) save.textContent = isNew ? 'Create idea' : 'Save changes';
+    if (save) {
+      save.disabled = false;
+      save.textContent = isNew ? 'Create idea' : 'Save changes';
+    }
   }
 
   function openIdea(id, mode, stage) {
@@ -1056,6 +1382,7 @@
   }
 
   function bind() {
+    initMultiSelects();
     const search = $('ideas-search');
     if (search) search.addEventListener('input', () => { state.query = search.value; renderAll(); });
     const sort = $('ideas-sort');

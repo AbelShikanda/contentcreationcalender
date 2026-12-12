@@ -392,8 +392,7 @@ def select_platforms(platforms, idea, selected_ids=None, max_platforms=6, rng=No
 def _hashtags(idea, brand, limit=6):
     raw = []
     raw.extend(_split_list(idea.get("tags")))
-    if idea.get("pillar"):
-        raw.append(str(idea["pillar"]))
+    raw.extend(_split_list(idea.get("pillar")))
     raw.extend(_split_list(brand.get("keywords")))
     # Add a few meaningful title words.
     for word in re.findall(r"[A-Za-z][A-Za-z0-9\-]{3,}", _topic(idea)):
