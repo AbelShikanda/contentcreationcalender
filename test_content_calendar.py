@@ -1192,3 +1192,729 @@ def test_platform_data_is_org_scoped():
             assert f'data-platform-id="{pid}"' in temp_body
     finally:
         client.delete(f"/api/orgs/{temp_id}")
+
+
+# ---------------------------------------------------------------------------
+# Ideas → platform content package generation
+# ---------------------------------------------------------------------------
+
+def _create_test_idea(client, title, description, tags="", pillar="SME Growth"):
+    resp = client.post("/api/ideas", json={
+        "title": title,
+        "description": description,
+        "status": "idea",
+        "priority": "medium",
+        "pillar": pillar,
+        "tags": tags,
+    })
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    return resp.get_json()["idea"]["id"]
+
+
+def _delete_test_idea(client, idea_id):
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        db.execute(
+            "DELETE FROM content_generation_history WHERE task_id IN "
+            "(SELECT id FROM daily_tasks WHERE idea_id = ?)",
+            (idea_id,),
+        )
+        db.execute("DELETE FROM content_idea_usage WHERE idea_id = ?", (idea_id,))
+        db.execute("DELETE FROM daily_tasks WHERE idea_id = ?", (idea_id,))
+        db.execute("DELETE FROM content_ideas WHERE id = ?", (idea_id,))
+        db.commit()
+
+
+def test_idea_package_preview_uses_source_idea_and_spreads_dates():
+    """Preview generation must use the selected idea, exclude unsuitable platforms, and spread dates."""
+    client = app_module.app.test_client()
+    title = "How local shops can spot stock-outs before customers do"
+    idea_id = _create_test_idea(
+        client, title,
+        "A practical look at early stock-out detection for minimarts and hardware stores.",
+        tags="retail, operations, inventory",
+    )
+    try:
+        resp = client.post("/api/ideas/generate-package", json={
+            "idea_ids": [idea_id],
+            "start": "2097-01-04",
+            "end": "2097-03-01",
+            "max_per_day": 1,
+            "max_platforms_per_idea": 8,
+        })
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        data = resp.get_json()
+        pieces = data["pieces"]
+        assert pieces, "expected generated pieces"
+        assert data["group_id"]
+        assert all(piece["idea_id"] == idea_id for piece in pieces)
+        assert all("stock-out" in (piece.get("content") or "").lower() or "stock-outs" in (piece.get("content") or "").lower() for piece in pieces)
+        names = {piece["platform_name"] for piece in pieces}
+        for unsuitable in ("GitHub", "Dev.to", "Hacker News", "Product Hunt"):
+            assert unsuitable not in names, f"{unsuitable} should be excluded for a non-technical idea"
+        dates = [piece["task_date"] for piece in pieces]
+        assert all(dates), "every preview piece must have a proposed date"
+        assert len(set(dates)) == len(dates), "max_per_day=1 should spread pieces across distinct dates"
+        # Preview must not insert anything.
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            count = db.execute(
+                "SELECT COUNT(*) AS c FROM daily_tasks WHERE content_group = ?",
+                (data["group_id"],),
+            ).fetchone()["c"]
+        assert count == 0
+    finally:
+        _delete_test_idea(client, idea_id)
+
+
+def test_idea_package_insert_links_tasks_and_does_not_overwrite():
+    """Approved pieces insert into the calendar, link to the idea, and never overwrite existing tasks."""
+    client = app_module.app.test_client()
+    idea_id = _create_test_idea(
+        client, "QueueKeeper reduces manual follow-up in busy shops",
+        "A simple operating pattern for following up on customer requests without relying on memory.",
+        tags="operations, customer service",
+    )
+    try:
+        preview = client.post("/api/ideas/generate-package", json={
+            "idea_ids": [idea_id],
+            "start": "2097-04-01",
+            "end": "2097-05-01",
+            "max_per_day": 1,
+            "max_platforms_per_idea": 3,
+        }).get_json()
+        pieces = preview["pieces"][:2]
+        assert len(pieces) == 2
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            before_existing = db.execute(
+                "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = 1 AND deleted = 0"
+            ).fetchone()["c"]
+
+        inserted = client.post("/api/ideas/insert-package", json={
+            "group_id": preview["group_id"],
+            "pieces": pieces,
+        })
+        assert inserted.status_code == 200, inserted.get_data(as_text=True)
+        result = inserted.get_json()
+        assert result["count"] == 2, result
+        assert not result["conflicts"]
+
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            rows = db.execute(
+                "SELECT id, idea_id, content_group, status, task_date FROM daily_tasks "
+                "WHERE content_group = ? AND deleted = 0",
+                (preview["group_id"],),
+            ).fetchall()
+            assert len(rows) == 2
+            assert all(row["idea_id"] == idea_id for row in rows)
+            assert all(row["status"] == "pending" for row in rows)
+            usage = db.execute(
+                "SELECT COUNT(*) AS c FROM content_idea_usage WHERE idea_id = ?",
+                (idea_id,),
+            ).fetchone()["c"]
+            assert usage == 2
+            idea = db.execute(
+                "SELECT status, converted_task_id FROM content_ideas WHERE id = ?", (idea_id,)
+            ).fetchone()
+            assert idea["status"] == "scheduled"
+            assert idea["converted_task_id"]
+            after_existing = db.execute(
+                "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = 1 AND deleted = 0"
+            ).fetchone()["c"]
+        assert after_existing == before_existing + 2
+
+        # Re-inserting the same pieces must conflict rather than overwrite.
+        duplicate = client.post("/api/ideas/insert-package", json={
+            "group_id": preview["group_id"],
+            "pieces": pieces,
+        }).get_json()
+        assert duplicate["count"] == 0
+        assert len(duplicate["conflicts"]) == 2
+    finally:
+        _delete_test_idea(client, idea_id)
+
+
+def test_idea_package_platform_suitability_for_technical_ideas():
+    """Technical ideas can use developer platforms; non-technical ideas cannot."""
+    client = app_module.app.test_client()
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        github = db.execute("SELECT id FROM platforms WHERE org_id = 1 AND name = 'GitHub'").fetchone()
+        assert github is not None
+        github_id = github["id"]
+
+    technical_id = _create_test_idea(
+        client, "Shipping an API integration without breaking existing workflows",
+        "A developer-focused note on API design, versioning and safe system integration.",
+        tags="software, API, engineering",
+    )
+    nontechnical_id = _create_test_idea(
+        client, "A better way to run weekend promotions for retail shops",
+        "A practical marketing note for local shop owners.",
+        tags="retail, marketing",
+    )
+    try:
+        technical = client.post("/api/ideas/generate-package", json={
+            "idea_ids": [technical_id],
+            "platform_ids": [github_id],
+            "start": "2097-06-01",
+            "end": "2097-06-20",
+            "max_per_day": 1,
+        }).get_json()
+        assert technical["pieces"], technical
+        assert technical["pieces"][0]["platform_name"] == "GitHub"
+
+        nontechnical = client.post("/api/ideas/generate-package", json={
+            "idea_ids": [nontechnical_id],
+            "platform_ids": [github_id],
+            "start": "2097-06-01",
+            "end": "2097-06-20",
+            "max_per_day": 1,
+        }).get_json()
+        assert not nontechnical["pieces"], nontechnical
+        assert nontechnical["excluded_platforms"]
+    finally:
+        _delete_test_idea(client, technical_id)
+        _delete_test_idea(client, nontechnical_id)
+
+
+def test_idea_package_generate_piece_regenerates_single_version():
+    """Individual piece regeneration returns fresh content for the selected idea/platform."""
+    client = app_module.app.test_client()
+    idea_id = _create_test_idea(
+        client, "A calmer way to handle month-end reconciliation",
+        "A practical operations note for finance and shop managers who reconcile manually.",
+        tags="operations, finance",
+    )
+    try:
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            platform = db.execute(
+                "SELECT id FROM platforms WHERE org_id = 1 AND name = 'LinkedIn' LIMIT 1"
+            ).fetchone()
+        assert platform is not None
+        first = client.post("/api/ideas/generate-piece", json={
+            "idea_id": idea_id, "platform_id": platform["id"], "variant": 11,
+        })
+        second = client.post("/api/ideas/generate-piece", json={
+            "idea_id": idea_id, "platform_id": platform["id"], "variant": 99,
+        })
+        assert first.status_code == 200, first.get_data(as_text=True)
+        assert second.status_code == 200, second.get_data(as_text=True)
+        a = first.get_json()["piece"]
+        b = second.get_json()["piece"]
+        assert a["idea_id"] == idea_id
+        assert a["platform_id"] == platform["id"]
+        assert a["content"]
+        assert a["content"] != b["content"], "different variants should produce different copy"
+        missing = client.post("/api/ideas/generate-piece", json={
+            "idea_id": 999999, "platform_id": platform["id"],
+        })
+        assert missing.status_code == 404
+    finally:
+        _delete_test_idea(client, idea_id)
+
+
+def test_idea_package_uses_matching_knowledge_base_documents():
+    """Relevant knowledge-base text should be used as grounding when available."""
+    client = app_module.app.test_client()
+    token = "CESInventoryGuard"
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        cur = db.execute(
+            "INSERT INTO company_documents "
+            "(org_id, filename, original_filename, file_path, file_type, file_size, title, description, category, extracted_text, extraction_status, created_at, updated_at) "
+            "VALUES (1, 'inventory_guard.txt', 'inventory_guard.txt', '', 'txt', 0, ?, ?, 'Operations', ?, 'done', ?, ?)",
+            (
+                "Inventory Guard playbook",
+                "Internal inventory operations notes",
+                token + " is our internal pattern for spotting stock-out risk before it reaches the shop floor.",
+                app_module.datetime.utcnow().isoformat(),
+                app_module.datetime.utcnow().isoformat(),
+            ),
+        )
+        doc_id = cur.lastrowid
+        db.commit()
+    idea_id = _create_test_idea(
+        client, "A practical inventory alert pattern for hardware stores",
+        "An operations note on catching inventory risk early, before shelves run empty.",
+        tags="inventory, operations, retail",
+    )
+    try:
+        data = client.post("/api/ideas/generate-package", json={
+            "idea_ids": [idea_id],
+            "start": "2097-07-01",
+            "end": "2097-07-20",
+            "max_per_day": 1,
+            "max_platforms_per_idea": 4,
+        }).get_json()
+        assert data["pieces"], data
+        combined = "\n".join(piece.get("content") or "" for piece in data["pieces"])
+        assert token in combined, "matching knowledge-base text should appear in the generated package"
+    finally:
+        _delete_test_idea(client, idea_id)
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            db.execute("DELETE FROM company_documents WHERE id = ?", (doc_id,))
+            db.commit()
+
+
+def test_idea_package_preview_is_deterministic():
+    """Identical package requests must produce the same platform order and dates."""
+    client = app_module.app.test_client()
+    idea_id = _create_test_idea(
+        client, "A repeatable scheduling preview for local service teams",
+        "An operations note about planning predictable content slots without random gaps.",
+        tags="operations, planning",
+    )
+    payload = {
+        "idea_ids": [idea_id],
+        "start": "2098-01-04",
+        "end": "2098-02-10",
+        "max_per_day": 2,
+        "max_platforms_per_idea": 5,
+    }
+    try:
+        first = client.post("/api/ideas/generate-package", json=payload)
+        second = client.post("/api/ideas/generate-package", json=payload)
+        assert first.status_code == 200, first.get_data(as_text=True)
+        assert second.status_code == 200, second.get_data(as_text=True)
+        one = first.get_json()
+        two = second.get_json()
+        assert one["pieces"] and two["pieces"]
+        assert [p["platform_name"] for p in one["pieces"]] == [p["platform_name"] for p in two["pieces"]]
+        assert [p["task_date"] for p in one["pieces"]] == [p["task_date"] for p in two["pieces"]]
+    finally:
+        _delete_test_idea(client, idea_id)
+
+
+def test_idea_package_blocks_repeating_idea_on_same_platform():
+    """An idea/platform pair can only be scheduled once, even on another date."""
+    client = app_module.app.test_client()
+    idea_id = _create_test_idea(
+        client, "One-time launch notes for a neighbourhood tool library",
+        "A launch story that should not be published twice on the same channel.",
+        tags="launch, community",
+    )
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        platform = db.execute(
+            "SELECT id FROM platforms WHERE org_id = 1 AND name = 'LinkedIn' LIMIT 1"
+        ).fetchone()
+        assert platform is not None
+    payload = {
+        "idea_ids": [idea_id],
+        "platform_ids": [platform["id"]],
+        "start": "2098-03-01",
+        "end": "2098-03-10",
+        "max_per_day": 1,
+    }
+    try:
+        preview = client.post("/api/ideas/generate-package", json=payload).get_json()
+        piece = preview["pieces"][0]
+        inserted = client.post("/api/ideas/insert-package", json={
+            "group_id": preview["group_id"],
+            "pieces": [piece],
+            "window_end": preview["window"]["end"],
+            "max_per_day": 1,
+        }).get_json()
+        assert inserted["count"] == 1, inserted
+
+        repeat = client.post("/api/ideas/generate-package", json=payload).get_json()
+        assert repeat["pieces"], repeat
+        repeated = repeat["pieces"][0]
+        assert repeated["task_date"] == ""
+        assert repeated["scheduling_conflict"] == "This idea is already scheduled on this platform."
+        assert any("already scheduled" in item.get("reason", "") for item in repeat["conflicts"])
+    finally:
+        _delete_test_idea(client, idea_id)
+
+
+def test_idea_package_insert_moves_incoming_conflict_past_window():
+    """A newer piece moves forward past the window end when its date is taken."""
+    client = app_module.app.test_client()
+    idea_id = _create_test_idea(
+        client, "A calm handover checklist for weekend support shifts",
+        "A practical checklist for keeping customer support consistent across shifts.",
+        tags="operations, support",
+    )
+    blocker_id = _create_test_idea(
+        client, "Existing handover content already on the calendar",
+        "A placeholder idea used to occupy a calendar slot during the test.",
+        tags="operations, support",
+    )
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        platform = db.execute(
+            "SELECT id FROM platforms WHERE org_id = 1 AND name = 'LinkedIn' LIMIT 1"
+        ).fetchone()
+        assert platform is not None
+    payload = {
+        "idea_ids": [idea_id],
+        "platform_ids": [platform["id"]],
+        "start": "2098-04-01",
+        "end": "2098-04-01",
+        "max_per_day": 1,
+    }
+    try:
+        preview = client.post("/api/ideas/generate-package", json=payload).get_json()
+        piece = preview["pieces"][0]
+        original_date = piece["task_date"]
+        assert original_date == "2098-04-01"
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            db.execute(
+                "INSERT INTO daily_tasks (org_id, task_date, platform_id, idea_id, status, title, content) "
+                "VALUES (1, ?, ?, ?, 'pending', 'Existing entry', 'Existing content')",
+                (original_date, platform["id"], blocker_id),
+            )
+            db.commit()
+
+        result = client.post("/api/ideas/insert-package", json={
+            "group_id": preview["group_id"],
+            "pieces": [piece],
+            "window_end": preview["window"]["end"],
+            "max_per_day": 1,
+        }).get_json()
+        assert result["count"] == 1, result
+        inserted = result["inserted"][0]
+        assert inserted["moved"] is True
+        assert inserted["original_date"] == original_date
+        assert inserted["task_date"] > preview["window"]["end"]
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            old = db.execute(
+                "SELECT COUNT(*) AS c FROM daily_tasks WHERE org_id = 1 AND task_date = ? AND platform_id = ?",
+                (original_date, platform["id"]),
+            ).fetchone()["c"]
+            assert old == 1, "the existing task must not be moved or overwritten"
+    finally:
+        _delete_test_idea(client, idea_id)
+        _delete_test_idea(client, blocker_id)
+
+
+def test_idea_package_treats_duplicate_platform_names_as_one_slot():
+    """Two platform records with the same name cannot share a date."""
+    client = app_module.app.test_client()
+    idea_id = _create_test_idea(
+        client, "A weekly operations digest for growing service businesses",
+        "A practical digest idea with enough substance for any general channel.",
+        tags="operations, planning",
+    )
+    duplicate_id = None
+    try:
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            linkedin = db.execute(
+                "SELECT * FROM platforms WHERE org_id = 1 AND name = 'LinkedIn' LIMIT 1"
+            ).fetchone()
+            assert linkedin is not None
+            cur = db.execute(
+                "INSERT INTO platforms (org_id, name, format, frequency, best_time, tier, default_content) "
+                "VALUES (1, 'LinkedIn', ?, ?, ?, ?, ?)",
+                (
+                    linkedin["format"], linkedin["frequency"], linkedin["best_time"],
+                    linkedin["tier"], linkedin["default_content"],
+                ),
+            )
+            duplicate_id = cur.lastrowid
+            db.commit()
+        preview = client.post("/api/ideas/generate-package", json={
+            "idea_ids": [idea_id],
+            "platform_ids": [linkedin["id"], duplicate_id],
+            "start": "2098-05-01",
+            "end": "2098-05-10",
+            "max_per_day": 2,
+        }).get_json()
+        pieces = [p for p in preview["pieces"] if p["platform_name"] == "LinkedIn"]
+        assert len(pieces) == 2, preview
+        assert pieces[0]["task_date"] != pieces[1]["task_date"]
+    finally:
+        _delete_test_idea(client, idea_id)
+        if duplicate_id:
+            with app_module.app.app_context():
+                db = app_module.get_db()
+                db.execute("DELETE FROM platforms WHERE id = ?", (duplicate_id,))
+                db.commit()
+
+
+def test_task_generation_uses_linked_idea():
+    """The existing task drawer generation must use the task's linked idea, not weekly_plan."""
+    client = app_module.app.test_client()
+    token = "LinkedIdeaToken"
+    idea_id = _create_test_idea(
+        client, token + " customer follow-up system for growing shops",
+        "A practical note on replacing manual follow-up with a simple automated workflow.",
+        tags="operations, customer service",
+    )
+    task_id = None
+    try:
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            platform = db.execute(
+                "SELECT id FROM platforms WHERE org_id = 1 AND name = 'LinkedIn' LIMIT 1"
+            ).fetchone()
+            assert platform is not None
+        created = client.post(f"/api/ideas/{idea_id}/create-content", json={
+            "platform_id": platform["id"],
+            "task_date": "2097-11-03",
+        })
+        assert created.status_code == 200, created.get_data(as_text=True)
+        task_id = created.get_json()["task_id"]
+
+        generated = client.post(f"/api/task/{task_id}/generate", json={})
+        assert generated.status_code == 200, generated.get_data(as_text=True)
+        data = generated.get_json()
+        assert data["ok"] is True
+        assert data["idea_source"].startswith("idea #")
+        content = data["content"]
+        assert token in (content.get("title") or "") or token in (content.get("main_content") or "")
+        assert data["version"] >= 1
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            history = db.execute(
+                "SELECT COUNT(*) AS c FROM content_generation_history WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()["c"]
+            assert history >= 1
+    finally:
+        if task_id:
+            client.delete(f"/api/task/{task_id}")
+        _delete_test_idea(client, idea_id)
+
+
+def _reset_llm_settings(client):
+    client.post(
+        "/api/orgs/1/generation-settings",
+        json={
+            "llm_enabled": 0,
+            "llm_provider": "openai",
+            "llm_base_url": "",
+            "llm_model": "",
+            "llm_clear_api_key": True,
+            "llm_use_content": 1,
+            "llm_use_ideas": 1,
+            "llm_use_intelligence": 1,
+        },
+    )
+
+
+def test_llm_settings_encrypt_store_and_export_redaction():
+    """API keys are encrypted at rest, masked in reads, and stripped from exports."""
+    client = app_module.app.test_client()
+    secret = "oc_sk_test_secret_value_1234"
+    try:
+        saved = client.post(
+            "/api/orgs/1/generation-settings",
+            json={
+                "llm_enabled": 1,
+                "llm_provider": "opencode-go",
+                "llm_base_url": "https://opencode.ai/inference/go/openai/v1",
+                "llm_model": "deepseek-v4-pro",
+                "llm_api_key": secret,
+            },
+        )
+        assert saved.status_code == 200, saved.get_data(as_text=True)
+        settings = client.get("/api/orgs/1/generation-settings").get_json()["settings"]
+        assert settings["llm_api_key"] == ""
+        assert settings["llm_api_key_set"] is True
+        assert settings["llm_provider"] == "opencode-go"
+        assert secret not in json.dumps(settings)
+        assert settings["llm_api_key_masked"].endswith("1234")
+
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            row = db.execute(
+                "SELECT llm_api_key FROM generation_settings WHERE org_id = 1"
+            ).fetchone()
+        assert row["llm_api_key"].startswith("enc:v1:")
+        assert secret not in row["llm_api_key"]
+
+        export = client.get("/api/orgs/1/export").get_json()
+        exported_settings = export["generation_settings"][0]
+        assert exported_settings["llm_api_key"] == ""
+        assert secret not in json.dumps(export)
+    finally:
+        _reset_llm_settings(client)
+
+
+def test_llm_test_endpoint_validates_configuration():
+    """The connection test refuses to call a provider without a model."""
+    client = app_module.app.test_client()
+    try:
+        _reset_llm_settings(client)
+        response = client.post("/api/orgs/1/llm/test", json={})
+        assert response.status_code == 400
+        assert "model" in response.get_json()["error"].lower()
+    finally:
+        _reset_llm_settings(client)
+
+
+def test_completed_task_captures_content_knowledge():
+    """Marking a task done stores its content once, even across toggles."""
+    client = app_module.app.test_client()
+    task_id = None
+    try:
+        created = client.post(
+            "/api/tasks",
+            json={
+                "platform_id": 2,
+                "title": "Quantum gardening playbook",
+                "content": "A quantum gardening workflow that removes manual steps.",
+            },
+        )
+        assert created.status_code == 200, created.get_data(as_text=True)
+        task_id = created.get_json()["id"]
+        assert client.post(f"/api/toggle/{task_id}").status_code == 200
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            rows = db.execute(
+                "SELECT * FROM content_knowledge WHERE task_id = ?", (task_id,)
+            ).fetchall()
+        assert len(rows) == 1
+        assert "quantum gardening" in rows[0]["content"].lower()
+        assert rows[0]["platform"]
+
+        client.post(f"/api/toggle/{task_id}")
+        client.post(f"/api/toggle/{task_id}")
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            count = db.execute(
+                "SELECT COUNT(*) AS c FROM content_knowledge WHERE task_id = ?", (task_id,)
+            ).fetchone()["c"]
+        assert count == 1
+    finally:
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            if task_id:
+                db.execute("DELETE FROM daily_tasks WHERE id = ?", (task_id,))
+            db.execute("DELETE FROM content_knowledge WHERE org_id = 1 AND title = ?", ("Quantum gardening playbook",))
+            db.commit()
+
+
+def test_approved_content_is_retrievable_as_knowledge():
+    """Approved content joins the knowledge retrieval pool."""
+    from content_engine import idea_package
+    client = app_module.app.test_client()
+    task_id = None
+    try:
+        created = client.post(
+            "/api/tasks",
+            json={
+                "platform_id": 2,
+                "title": "Zephyr analytics launch",
+                "content": "How the Zephyr analytics launch changes reporting for small teams.",
+            },
+        )
+        task_id = created.get_json()["id"]
+        client.post(f"/api/toggle/{task_id}")
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            result = idea_package.retrieve_knowledge(
+                db, 1, {"title": "Zephyr analytics launch", "description": "analytics reporting"}
+            )
+        approved = [d for d in result["documents"] if d.get("kind") == "approved"]
+        assert approved, "approved content should be retrievable"
+        assert any(source.get("kind") == "approved" for source in result["sources"])
+    finally:
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            if task_id:
+                db.execute("DELETE FROM daily_tasks WHERE id = ?", (task_id,))
+            db.execute("DELETE FROM content_knowledge WHERE org_id = 1 AND title = ?", ("Zephyr analytics launch",))
+            db.commit()
+
+
+def test_intelligence_endpoints_require_llm():
+    """On-demand intelligence endpoints explain that LLM access is disabled."""
+    client = app_module.app.test_client()
+    try:
+        _reset_llm_settings(client)
+        response = client.post("/api/orgs/1/intelligence/enrich", json={})
+        assert response.status_code == 400
+        assert "AI configuration" in response.get_json()["error"]
+    finally:
+        _reset_llm_settings(client)
+
+
+def test_intelligence_enrich_updates_signal(monkeypatch):
+    """A mocked provider response is persisted to LLM enrichment columns."""
+    client = app_module.app.test_client()
+    activity_id = None
+    try:
+        client.post(
+            "/api/orgs/1/generation-settings",
+            json={
+                "llm_enabled": 1,
+                "llm_provider": "ollama",
+                "llm_base_url": "http://localhost:11434/v1",
+                "llm_model": "test-model",
+                "llm_use_intelligence": 1,
+            },
+        )
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            cur = db.execute(
+                "INSERT INTO global_activities (title, description, category, status) VALUES (?, ?, ?, 'active')",
+                ("Test AI signal", "A description for the AI test.", "technology"),
+            )
+            activity_id = cur.lastrowid
+            db.commit()
+
+        class DummyResult:
+            model = "test-model"
+            tokens_in = 3
+            tokens_out = 5
+
+        def fake_complete_json(settings, system, user, fallback=None, max_tokens=None):
+            return (
+                {
+                    "items": [{
+                        "id": activity_id,
+                        "summary": "AI summary of the signal.",
+                        "category": "technology",
+                        "subcategory": "ai",
+                        "impact_type": "technology",
+                        "entities": ["Acme"],
+                        "importance": 82,
+                    }]
+                },
+                DummyResult(),
+            )
+
+        monkeypatch.setattr(app_module.intelligence_ai, "complete_json", fake_complete_json)
+        response = client.post(
+            "/api/orgs/1/intelligence/enrich", json={"activity_ids": [activity_id]}
+        )
+        assert response.status_code == 200, response.get_data(as_text=True)
+        assert response.get_json()["updated"] == 1
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            row = db.execute(
+                "SELECT llm_summary, llm_importance, llm_entities FROM global_activities WHERE id = ?",
+                (activity_id,),
+            ).fetchone()
+            usage = db.execute(
+                "SELECT COUNT(*) AS c FROM llm_usage_log WHERE org_id = 1 AND feature = 'intelligence'"
+            ).fetchone()["c"]
+        assert row["llm_summary"] == "AI summary of the signal."
+        assert row["llm_importance"] == 82
+        assert "Acme" in row["llm_entities"]
+        assert usage >= 1
+    finally:
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            if activity_id:
+                db.execute("DELETE FROM global_activities WHERE id = ?", (activity_id,))
+            db.execute("DELETE FROM llm_usage_log WHERE org_id = 1 AND feature = 'intelligence'")
+            db.commit()
+        _reset_llm_settings(client)
+
+
+def test_llm_provider_extracts_json_from_fences():
+    from content_engine.llm_provider import extract_json
+    assert extract_json('```json\n{"ok": true}\n```') == {"ok": True}
+    assert extract_json('Here is the result: {"count": 2}') == {"count": 2}
+    assert extract_json("not json") is None

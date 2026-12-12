@@ -30,7 +30,7 @@
     },
     ai: {
       title: 'AI configuration',
-      copy: 'Control generation behavior and review the organization signals that ground every draft.',
+      copy: 'Connect a model provider, then choose which generation and intelligence features it may assist. Keys stay encrypted.',
     },
     scheduling: {
       title: 'Scheduling preferences',
@@ -44,6 +44,39 @@
       title: 'Activity',
       copy: 'Review recent real record changes across knowledge and content. No immutable audit log is configured.',
     },
+  };
+
+  const PROVIDER_DEFAULTS = {
+    openai: 'https://api.openai.com/v1',
+    'opencode-go': 'https://opencode.ai/inference/go/openai/v1',
+    opencode: 'https://opencode.ai/inference/v1',
+    deepseek: 'https://api.deepseek.com/v1',
+    anthropic: 'https://api.anthropic.com/v1',
+    google: 'https://generativelanguage.googleapis.com/v1beta',
+    ollama: 'http://localhost:11434/v1',
+    lmstudio: 'http://localhost:1234/v1',
+  };
+
+  const PROVIDER_MODELS = {
+    openai: 'Model ID from your OpenAI console',
+    'opencode-go': 'deepseek-v4-pro',
+    opencode: 'Model ID from OpenCode Console',
+    deepseek: 'deepseek-chat',
+    anthropic: 'Model ID from your Anthropic console',
+    google: 'Gemini model ID from AI Studio',
+    ollama: 'llama3.1',
+    lmstudio: 'Local model ID',
+  };
+
+  const PROVIDER_HINTS = {
+    openai: 'OpenAI-compatible chat API: Bearer auth against /chat/completions.',
+    'opencode-go': 'OpenCode Go uses Bearer auth plus the x-opencode-session header. Confirm deepseek-v4-pro at /v1/models, and enable the Global region for DeepSeek V4 Pro in Console → Settings → Privacy.',
+    opencode: 'OpenCode Console pay-as-you-go endpoint: Bearer auth against /chat/completions.',
+    deepseek: 'Direct DeepSeek API: Bearer auth. Model IDs include deepseek-chat and deepseek-reasoner.',
+    anthropic: 'Anthropic Messages API: sends x-api-key and anthropic-version headers.',
+    google: 'Google generateContent API: sends x-goog-api-key. Use a Gemini model ID.',
+    ollama: 'Local Ollama server: no API key required. Start it with ollama serve.',
+    lmstudio: 'Local LM Studio server: no API key required. Enable its OpenAI-compatible server.',
   };
 
   function esc(value) {
@@ -166,6 +199,34 @@
         setError(form, 'max_generations_per_day', 'Enter a whole number between 1 and 100.');
         valid = false;
       }
+      if (values.llm_enabled) {
+        if (!String(values.llm_model || '').trim()) {
+          setError(form, 'llm_model', 'A model name is required when LLM assistance is enabled.');
+          valid = false;
+        }
+        const provider = String(values.llm_provider || '');
+        const base = String(values.llm_base_url || '').trim() || PROVIDER_DEFAULTS[provider] || '';
+        if (!validUrl(base)) {
+          setError(form, 'llm_base_url', 'Enter a valid http or https URL.');
+          valid = false;
+        }
+      }
+      if (values.llm_base_url && !validUrl(values.llm_base_url)) {
+        setError(form, 'llm_base_url', 'Enter a valid http or https URL.');
+        valid = false;
+      }
+      const temp = Number(values.llm_temperature);
+      if (!Number.isFinite(temp) || temp < 0 || temp > 2) {
+        setError(form, 'llm_temperature', 'Temperature must be between 0 and 2.');
+        valid = false;
+      }
+      ['llm_max_tokens', 'llm_intel_daily_cap'].forEach((field) => {
+        const value = Number(values[field]);
+        if (!Number.isInteger(value) || value < 0) {
+          setError(form, field, 'Enter a whole number of 0 or more.');
+          valid = false;
+        }
+      });
     }
     return valid;
   }
@@ -196,7 +257,28 @@
         values.prioritize_global = values.prioritize_global ? 1 : 0;
         values.auto_generate = values.auto_generate ? 1 : 0;
         values.max_generations_per_day = Number(values.max_generations_per_day);
-        await api('/api/orgs/' + SETTINGS_ORG_ID + '/generation-settings', 'POST', values);
+        ['llm_enabled', 'llm_use_content', 'llm_use_ideas', 'llm_use_intelligence'].forEach((field) => {
+          values[field] = values[field] ? 1 : 0;
+        });
+        values.llm_temperature = Number(values.llm_temperature);
+        values.llm_max_tokens = Number(values.llm_max_tokens);
+        values.llm_intel_daily_cap = Number(values.llm_intel_daily_cap);
+        const result = await api('/api/orgs/' + SETTINGS_ORG_ID + '/generation-settings', 'POST', values);
+        if (result && result.settings) {
+          const status = document.querySelector('[data-llm-status]');
+          if (status) {
+            const ready = !!result.settings.llm_ready;
+            status.textContent = ready ? 'Connected' : 'Not configured';
+            status.className = 'ws-status ' + (ready ? 'level-green' : 'level-muted');
+          }
+          const keyField = form.querySelector('[name="llm_api_key"]');
+          if (keyField) {
+            keyField.value = '';
+            keyField.placeholder = result.settings.llm_api_key_masked || 'Paste provider key';
+          }
+          const clearField = form.querySelector('[name="llm_clear_api_key"]');
+          if (clearField) clearField.checked = false;
+        }
       }
       initial.set(form, captureKey(form));
       showSavebar();
@@ -384,6 +466,67 @@
     });
   }
 
+  function bindLlm() {
+    const card = document.querySelector('[data-llm-card]');
+    const form = formByName('ai');
+    if (!card || !form) return;
+    const provider = form.querySelector('[data-llm-provider]');
+    const base = form.querySelector('[data-llm-base]');
+    const model = form.querySelector('[data-llm-model]');
+    const hint = card.querySelector('[data-llm-hint]');
+    let lastProvider = provider ? provider.value : 'openai';
+
+    function providerDefault(name) {
+      return PROVIDER_DEFAULTS[name] || '';
+    }
+
+    function refreshProviderHints(fillBase) {
+      const name = provider ? provider.value : 'openai';
+      if (base) {
+        const current = base.value.trim();
+        const previousDefault = providerDefault(lastProvider);
+        if (fillBase && (!current || current === previousDefault)) {
+          base.value = providerDefault(name);
+        }
+        base.placeholder = providerDefault(name) || 'Provider default';
+      }
+      if (model) model.placeholder = PROVIDER_MODELS[name] || 'Model ID from provider';
+      if (hint) hint.textContent = PROVIDER_HINTS[name] || '';
+      lastProvider = name;
+    }
+
+    if (provider) provider.addEventListener('change', () => {
+      refreshProviderHints(true);
+      showSavebar();
+    });
+    refreshProviderHints(false);
+    const test = card.querySelector('[data-llm-test]');
+    const resultEl = card.querySelector('[data-llm-test-result]');
+    if (test) test.addEventListener('click', async () => {
+      const values = capture(form);
+      test.disabled = true;
+      test.textContent = 'Testing…';
+      try {
+        const payload = {
+          provider: values.llm_provider,
+          base_url: values.llm_base_url,
+          model: values.llm_model,
+          api_key: values.llm_api_key,
+        };
+        if (!payload.api_key) delete payload.api_key;
+        const result = await api('/api/orgs/' + SETTINGS_ORG_ID + '/llm/test', 'POST', payload);
+        if (resultEl) resultEl.textContent = 'Connection succeeded using ' + (result.model || 'the configured model') + '.';
+        toast('LLM connection works');
+      } catch (error) {
+        if (resultEl) resultEl.textContent = error.message;
+        toast(error.message, 'error');
+      } finally {
+        test.disabled = false;
+        test.textContent = 'Test connection';
+      }
+    });
+  }
+
   function bind() {
     forms.forEach((form) => initial.set(form, captureKey(form)));
     navLinks.forEach((link) => link.addEventListener('click', () => setSection(link.dataset.settingsTarget)));
@@ -432,6 +575,7 @@
     });
     bindColorControls();
     bindPillars();
+    bindLlm();
     updateBrandPreview();
     const initialSection = (location.hash || '').replace('#', '');
     setSection(help[initialSection] ? initialSection : 'profile', true);

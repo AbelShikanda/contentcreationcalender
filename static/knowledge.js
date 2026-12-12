@@ -13,6 +13,7 @@
     view: 'grid',
     docMatches: {},
     currentDoc: null,
+    currentApproved: null,
     currentRecord: null,
     docEditing: false,
     uploadFile: null,
@@ -79,13 +80,14 @@
       pillar: '<path d="M12 3v18M5 8h14M7 16h10"/>',
       watch: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
       social: '<circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7 15.3 7M8.7 13.3l6.6 3.7"/>',
+      approved: '<path d="M9 11l3 3 8-8"/><path d="M21 12a9 9 0 1 1-5.6-8.3"/>',
     };
     return '<span class="knowledge-type-icon kind-' + esc(item.kind) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (icons[item.kind] || icons.context) + '</svg></span>';
   }
 
   function statusTone(status) {
     const value = String(status || '').toLowerCase();
-    if (['done', 'active', 'verified', 'inspectable', 'complete'].includes(value)) return 'level-green';
+    if (['done', 'active', 'verified', 'inspectable', 'complete', 'approved'].includes(value)) return 'level-green';
     if (['error', 'failed', 'blocked', 'incomplete'].includes(value)) return 'level-high';
     if (['pending', 'extracting', 'processing', 'paused', 'upcoming'].includes(value)) return 'level-medium';
     return 'level-muted';
@@ -124,7 +126,7 @@
       '<div class="knowledge-card-more">' +
       '<button type="button" class="ws-icon-btn" data-knowledge-menu="' + safeId + '" aria-label="More actions" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>' +
       '<div class="knowledge-card-menu" data-knowledge-menu-panel="' + safeId + '" hidden>' +
-      '<button type="button" data-knowledge-action="' + (item.kind === 'document' ? 'edit' : 'edit') + '" data-knowledge-id="' + safeId + '">' + (item.kind === 'document' ? 'Edit metadata' : 'Edit record') + '</button>' +
+      '<button type="button" data-knowledge-action="edit" data-knowledge-id="' + safeId + '">' + (item.kind === 'document' ? 'Edit metadata' : (item.kind === 'approved' ? 'View content' : 'Edit record')) + '</button>' +
       (item.kind === 'document' ? '<button type="button" data-knowledge-action="download" data-knowledge-id="' + safeId + '">Download</button>' : '') +
       (item.kind === 'document' ? '<button type="button" data-knowledge-action="replace" data-knowledge-id="' + safeId + '">Replace file</button>' : '') +
       (item.kind !== 'profile' ? '<button type="button" class="is-danger" data-knowledge-action="delete" data-knowledge-id="' + safeId + '">Delete</button>' : '') +
@@ -211,7 +213,56 @@
     const item = state.items.find((entry) => entry.id === id);
     if (!item) return;
     if (item.kind === 'document') openDocument(item, !!editMode);
+    else if (item.kind === 'approved') openApproved(item);
     else openRecord(item.kind, item.record_id, !!editMode);
+  }
+
+  function approvedBodyHtml(item) {
+    return '' +
+      '<div class="knowledge-doc-meta">' +
+      '<span class="knowledge-type-icon kind-approved"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M21 12a9 9 0 1 1-5.6-8.3"/></svg></span>' +
+      '<div><strong>' + esc(item.title || 'Approved content') + '</strong><small>' + esc(item.platform || 'Completed content') + ' · ' + esc(formatDate(item.created_at)) + '</small></div>' +
+      '<span class="ws-status level-green">approved</span></div>' +
+      '<section class="knowledge-doc-section"><h3>Content</h3><pre class="knowledge-doc-text">' + esc(item.content || '') + '</pre></section>';
+  }
+
+  async function openApproved(item) {
+    const drawer = $('knowledge-doc-drawer');
+    if (!drawer) return;
+    state.currentDoc = null;
+    state.currentApproved = null;
+    state.docEditing = false;
+    const body = $('knowledge-doc-body');
+    if (body) body.innerHTML = '<div class="ws-loading"><span class="ws-loading-dot"></span><span class="ws-loading-dot"></span><span class="ws-loading-dot"></span></div>';
+    const title = $('knowledge-doc-title');
+    if (title) title.textContent = item.title || 'Approved content';
+    ['knowledge-doc-edit', 'knowledge-doc-reprocess', 'knowledge-doc-download'].forEach((id) => {
+      const el = $(id);
+      if (el) el.hidden = true;
+    });
+    const del = $('knowledge-doc-delete');
+    if (del) { del.hidden = false; del.textContent = 'Delete'; }
+    openModal(drawer);
+    try {
+      const payload = await api('/api/content-knowledge/' + item.record_id);
+      state.currentApproved = payload.item;
+      renderApprovedDrawer();
+    } catch (error) {
+      if (body) body.innerHTML = '<div class="knowledge-doc-processing"><span class="ws-status level-high">error</span><p>' + esc(error.message) + '</p></div>';
+    }
+  }
+
+  function renderApprovedDrawer() {
+    const item = state.currentApproved;
+    if (!item) return;
+    const title = $('knowledge-doc-title');
+    if (title) title.textContent = item.title || 'Approved content';
+    const body = $('knowledge-doc-body');
+    if (body) body.innerHTML = approvedBodyHtml(item);
+    ['knowledge-doc-edit', 'knowledge-doc-reprocess', 'knowledge-doc-download'].forEach((id) => {
+      const el = $(id);
+      if (el) el.hidden = true;
+    });
   }
 
   /* ---------- Document drawer ---------- */
@@ -256,6 +307,13 @@
     if (!drawer) return;
     state.docEditing = !!editMode;
     state.currentDoc = null;
+    state.currentApproved = null;
+    ['knowledge-doc-edit', 'knowledge-doc-reprocess', 'knowledge-doc-download'].forEach((id) => {
+      const el = $(id);
+      if (el) el.hidden = false;
+    });
+    const del = $('knowledge-doc-delete');
+    if (del) { del.hidden = false; del.textContent = 'Delete'; }
     const body = $('knowledge-doc-body');
     if (body) body.innerHTML = '<div class="ws-loading"><span class="ws-loading-dot"></span><span class="ws-loading-dot"></span><span class="ws-loading-dot"></span></div>';
     openModal(drawer);
@@ -288,6 +346,7 @@
   function closeDocumentDrawer() {
     closeModal($('knowledge-doc-drawer'));
     state.currentDoc = null;
+    state.currentApproved = null;
     state.docEditing = false;
   }
 
@@ -339,6 +398,18 @@
   }
 
   async function deleteDocument() {
+    if (state.currentApproved) {
+      const item = state.currentApproved;
+      if (!confirm('Delete this approved content from the knowledge base?')) return;
+      try {
+        await api('/api/content-knowledge/' + item.id, 'DELETE');
+        state.items = state.items.filter((entry) => !(entry.kind === 'approved' && entry.record_id === item.id));
+        closeDocumentDrawer();
+        render();
+        showToast('Approved content deleted');
+      } catch (error) { showToast(error.message, 'error'); }
+      return;
+    }
     const doc = state.currentDoc;
     if (!doc) return;
     if (!confirm('Delete this document and its uploaded file?')) return;
@@ -674,6 +745,7 @@
       pillar: '/api/pillars/',
       watch: '/api/watch-topics/',
       social: '/api/social-profiles/',
+      approved: '/api/content-knowledge/',
     };
     try {
       await api(endpoints[item.kind] + item.record_id, 'DELETE');

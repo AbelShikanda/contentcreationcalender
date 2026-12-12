@@ -19,7 +19,9 @@
     currentId: null,
     mode: 'edit',
     scheduleId: null,
-    calendarDate: new Date()
+    calendarDate: new Date(),
+    contentIdeaIds: [],
+    contentPackage: null
   };
 
   const $ = (id) => document.getElementById(id);
@@ -182,7 +184,8 @@
   function cardHTML(idea) {
     const platform = platformName(idea);
     const date = idea.target_date ? formatDate(idea.target_date) : '';
-    const converted = idea.converted_task_id ? '<span class="idea-card-linked">Task #' + idea.converted_task_id + '</span>' : '';
+    const linkedCount = Number(idea.linked_task_count || (idea.converted_task_id ? 1 : 0));
+    const converted = linkedCount ? '<span class="idea-card-linked">' + linkedCount + ' linked task' + (linkedCount === 1 ? '' : 's') + '</span>' : '';
     return '' +
       '<article class="idea-card" draggable="true" data-id="' + idea.id + '" data-stage="' + stageKey(idea) + '">' +
         '<div class="idea-card-top">' +
@@ -460,14 +463,17 @@
     }
     const linked = $('idea-linked-content');
     if (linked) {
-      linked.innerHTML = !isNew && idea && idea.converted_task_id
-        ? '<div class="idea-linked-box"><div><span>Linked content task</span><strong>Task #' + idea.converted_task_id + '</strong></div><a class="ws-btn ws-btn-ghost" href="/org/' + state.orgId + '/scheduler">Open Scheduler</a></div>'
+      const linkedCount = idea ? Number(idea.linked_task_count || (idea.converted_task_id ? 1 : 0)) : 0;
+      linked.innerHTML = !isNew && idea && linkedCount
+        ? '<div class="idea-linked-box"><div><span>Linked content</span><strong>' + linkedCount + ' task' + (linkedCount === 1 ? '' : 's') + '</strong></div><a class="ws-btn ws-btn-ghost" href="/org/' + state.orgId + '/scheduler">Open Scheduler</a></div>'
         : '';
     }
     const archive = $('idea-archive');
     if (archive) archive.hidden = isNew || idea.status === 'archived';
     const createContent = $('idea-create-content');
     if (createContent) createContent.disabled = isNew;
+    const generatePackage = $('idea-generate-package');
+    if (generatePackage) generatePackage.disabled = isNew;
     const save = $('idea-save');
     if (save) save.textContent = isNew ? 'Create idea' : 'Save changes';
   }
@@ -556,9 +562,11 @@
     const drawer = $('idea-drawer');
     const schedule = $('ideas-schedule-modal');
     const generate = $('ideas-generate-modal');
+    const content = $('ideas-content-modal');
     const locked = (drawer && drawer.classList.contains('open')) ||
       (schedule && schedule.classList.contains('open')) ||
-      (generate && generate.classList.contains('open'));
+      (generate && generate.classList.contains('open')) ||
+      (content && content.classList.contains('open'));
     document.body.classList.toggle('ws-drawer-open', Boolean(locked));
   }
 
@@ -730,6 +738,323 @@
     renderCalendar();
   }
 
+  function localIsoDate(value) {
+    const dateObj = value || new Date();
+    const year = dateObj.getFullYear();
+    const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const day = String(dateObj.getDate()).padStart(2, '0');
+    return year + '-' + month + '-' + day;
+  }
+
+  function addDaysIso(days) {
+    const dateObj = new Date();
+    dateObj.setDate(dateObj.getDate() + days);
+    return localIsoDate(dateObj);
+  }
+
+  function isClockTime(value) {
+    return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value || ''));
+  }
+
+  function contentIdeas() {
+    return state.ideas.filter((idea) => idea.status !== 'archived');
+  }
+
+  function updateContentSelected() {
+    const el = $('ideas-content-selected');
+    if (el) el.textContent = state.contentIdeaIds.length + ' selected';
+    const ideas = contentIdeas();
+    const allSelected = ideas.length > 0 && ideas.every((idea) => state.contentIdeaIds.includes(Number(idea.id)));
+    const selectAll = $('ideas-content-select-all');
+    if (selectAll) selectAll.textContent = allSelected ? 'Clear' : 'Select all';
+  }
+
+  function renderContentIdeaList() {
+    const host = $('ideas-content-idea-list');
+    if (!host) return;
+    const ideas = contentIdeas();
+    host.innerHTML = ideas.length ? ideas.map((idea) => {
+      const checked = state.contentIdeaIds.includes(Number(idea.id));
+      const meta = [statusLabel(idea.status), idea.pillar, idea.target_date ? shortDate(idea.target_date) : ''].filter(Boolean).join(' · ');
+      return '<label class="idea-content-idea">' +
+        '<input type="checkbox" class="idea-content-idea-check" value="' + idea.id + '"' + (checked ? ' checked' : '') + '>' +
+        '<span class="idea-content-idea-copy"><strong>' + esc(idea.title || 'Untitled idea') + '</strong><small>' + esc(meta) + '</small></span>' +
+      '</label>';
+    }).join('') : '<p class="ws-empty-copy">No ideas available. Create an idea first.</p>';
+    qsa('.idea-content-idea-check', host).forEach((input) => {
+      input.addEventListener('change', () => {
+        const id = Number(input.value);
+        if (input.checked) {
+          if (!state.contentIdeaIds.includes(id)) state.contentIdeaIds.push(id);
+        } else {
+          state.contentIdeaIds = state.contentIdeaIds.filter((value) => value !== id);
+        }
+        updateContentSelected();
+      });
+    });
+    updateContentSelected();
+  }
+
+  function renderContentPlatforms() {
+    const host = $('ideas-content-platforms');
+    if (!host) return;
+    host.innerHTML = state.platforms.map((platform) => {
+      const meta = [platform.format, platform.frequency, platform.best_time].filter(Boolean).join(' · ');
+      return '<label class="idea-content-platform">' +
+        '<input type="checkbox" class="idea-content-platform-check" value="' + platform.id + '" checked>' +
+        '<span><strong>' + esc(platform.name) + '</strong><small>' + esc(meta) + '</small></span>' +
+      '</label>';
+    }).join('');
+  }
+
+  function syncContentPlatforms() {
+    const auto = $('ideas-content-auto-platforms');
+    const wrap = $('ideas-content-platforms-wrap');
+    if (wrap) wrap.hidden = !auto || auto.checked;
+  }
+
+  function showContentSetup() {
+    const setup = $('ideas-content-setup');
+    const preview = $('ideas-content-preview');
+    if (setup) setup.hidden = false;
+    if (preview) preview.hidden = true;
+    if ($('ideas-content-back')) $('ideas-content-back').hidden = true;
+    if ($('ideas-content-generate')) $('ideas-content-generate').hidden = false;
+    if ($('ideas-content-insert')) $('ideas-content-insert').hidden = true;
+    const error = $('ideas-content-error');
+    if (error) error.textContent = '';
+  }
+
+  function showContentPreview() {
+    const setup = $('ideas-content-setup');
+    const preview = $('ideas-content-preview');
+    if (setup) setup.hidden = true;
+    if (preview) preview.hidden = false;
+    if ($('ideas-content-back')) $('ideas-content-back').hidden = false;
+    if ($('ideas-content-generate')) $('ideas-content-generate').hidden = true;
+    if ($('ideas-content-insert')) $('ideas-content-insert').hidden = false;
+  }
+
+  function openContentModal(ideaId) {
+    const modal = $('ideas-content-modal');
+    if (!modal) return;
+    state.contentIdeaIds = ideaId ? [Number(ideaId)] : [];
+    state.contentPackage = null;
+    const today = localIsoDate();
+    if ($('ideas-content-start')) $('ideas-content-start').value = today;
+    if ($('ideas-content-end')) $('ideas-content-end').value = addDaysIso(27);
+    if ($('ideas-content-max')) $('ideas-content-max').value = '1';
+    if ($('ideas-content-max-platforms')) $('ideas-content-max-platforms').value = '6';
+    if ($('ideas-content-auto-platforms')) $('ideas-content-auto-platforms').checked = true;
+    if ($('ideas-content-auto-reschedule')) $('ideas-content-auto-reschedule').checked = true;
+    const error = $('ideas-content-error');
+    if (error) error.textContent = '';
+    const previewError = $('ideas-content-preview-error');
+    if (previewError) previewError.textContent = '';
+    renderContentIdeaList();
+    renderContentPlatforms();
+    syncContentPlatforms();
+    showContentSetup();
+    modal.classList.add('open');
+    modal.setAttribute('aria-hidden', 'false');
+    syncBodyLock();
+  }
+
+  function closeContentModal() {
+    const modal = $('ideas-content-modal');
+    if (!modal) return;
+    modal.classList.remove('open');
+    modal.setAttribute('aria-hidden', 'true');
+    state.contentPackage = null;
+    syncBodyLock();
+  }
+
+  function pieceHTML(piece, index) {
+    const content = esc(piece.content || piece.main_content || '');
+    const title = esc(piece.content_title || piece.title || '');
+    const dateValue = esc(piece.task_date || '');
+    const timeValue = isClockTime(piece.best_time) ? esc(piece.best_time) : '';
+    const warnings = Array.isArray(piece.warnings) ? piece.warnings.filter(Boolean) : [];
+    if (piece.scheduling_conflict) warnings.push(piece.scheduling_conflict);
+    const meta = [];
+    if (piece.format) meta.push('<span class="ws-status level-muted">' + esc(piece.format) + '</span>');
+    if (piece.hashtags) meta.push('<span class="ws-chip">' + esc(piece.hashtags) + '</span>');
+    if (piece.media_concept) meta.push('<span>Media: ' + esc(piece.media_concept) + '</span>');
+    if (warnings.length) meta.push('<span class="idea-content-warning">' + esc(warnings.join(' ')) + '</span>');
+    return '<article class="idea-content-piece" data-index="' + index + '">' +
+      '<header class="idea-content-piece-head">' +
+        '<label class="idea-content-piece-include"><input type="checkbox" class="piece-include" checked> Include</label>' +
+        '<span class="ws-chip">' + esc(piece.platform_name) + '</span>' +
+        '<span class="ws-chip ws-chip-muted">' + esc(piece.idea_title) + '</span>' +
+        '<button type="button" class="ws-text-link piece-regenerate" data-index="' + index + '">Regenerate</button>' +
+      '</header>' +
+      '<label class="ws-field"><span>Content title</span><input type="text" class="piece-title" value="' + title + '"></label>' +
+      '<label class="ws-field"><span>Content</span><textarea class="piece-content" rows="8">' + content + '</textarea></label>' +
+      '<div class="ws-form-grid">' +
+        '<label class="ws-field"><span>Publish date</span><input type="date" class="piece-date" value="' + dateValue + '"></label>' +
+        '<label class="ws-field"><span>Publish time</span><input type="time" class="piece-time" value="' + timeValue + '"></label>' +
+      '</div>' +
+      (meta.length ? '<div class="idea-content-piece-meta">' + meta.join('') + '</div>' : '') +
+    '</article>';
+  }
+
+  function renderContentPreview() {
+    const data = state.contentPackage;
+    if (!data) return;
+    const summary = $('ideas-content-summary');
+    const piecesHost = $('ideas-content-pieces');
+    const pieces = Array.isArray(data.pieces) ? data.pieces : [];
+    const dates = pieces.map((piece) => piece.task_date).filter(Boolean).sort();
+    if (summary) {
+      const warnings = (data.warnings || []).slice();
+      const conflicts = (data.conflicts || []).map((item) => (
+        (item.platform || item.piece || 'Piece') + ': ' + (item.reason || 'conflict')
+      ));
+      const excluded = data.excluded_platforms || [];
+      summary.innerHTML =
+        '<div class="idea-content-summary-grid">' +
+          '<div><span>Group</span><strong>' + esc(String(data.group_id || '').slice(0, 10)) + '</strong></div>' +
+          '<div><span>Pieces</span><strong>' + pieces.length + '</strong></div>' +
+          '<div><span>Window</span><strong>' + esc(dates[0] || '—') + ' → ' + esc(dates[dates.length - 1] || '—') + '</strong></div>' +
+          '<div><span>Excluded</span><strong>' + excluded.length + '</strong></div>' +
+        '</div>' +
+        (warnings.length ? '<p class="idea-content-warning">' + esc(warnings.join(' ')) + '</p>' : '') +
+        (conflicts.length ? '<p class="idea-content-warning">' + esc(conflicts.join(' · ')) + '</p>' : '') +
+        (excluded.length ? '<p class="idea-content-excluded">Skipped: ' + excluded.map((item) => esc(item.platform || ('#' + item.platform_id)) + ' (' + esc(item.reason) + ')').join('; ') + '</p>' : '');
+    }
+    if (piecesHost) {
+      piecesHost.innerHTML = pieces.map(pieceHTML).join('') || '<div class="ws-empty-state"><h3>No pieces generated</h3><p>Try a wider date range or different platforms.</p></div>';
+      qsa('.piece-regenerate', piecesHost).forEach((button) => {
+        button.addEventListener('click', () => regenerateContentPiece(Number(button.dataset.index)));
+      });
+    }
+  }
+
+  function syncContentPieces() {
+    if (!state.contentPackage) return;
+    qsa('.idea-content-piece').forEach((card) => {
+      const index = Number(card.dataset.index);
+      const piece = (state.contentPackage.pieces || [])[index];
+      if (!piece) return;
+      piece.include = Boolean(card.querySelector('.piece-include') && card.querySelector('.piece-include').checked);
+      piece.content_title = (card.querySelector('.piece-title') || {}).value || '';
+      piece.content = (card.querySelector('.piece-content') || {}).value || '';
+      piece.task_date = (card.querySelector('.piece-date') || {}).value || '';
+      piece.best_time = (card.querySelector('.piece-time') || {}).value || '';
+    });
+  }
+
+  async function generateContentPackage() {
+    const error = $('ideas-content-error');
+    if (error) error.textContent = '';
+    if (!state.contentIdeaIds.length) {
+      if (error) error.textContent = 'Select at least one idea.';
+      return;
+    }
+    const auto = $('ideas-content-auto-platforms') ? $('ideas-content-auto-platforms').checked : true;
+    let platformIds = null;
+    if (!auto) {
+      platformIds = qsa('.idea-content-platform-check').filter((input) => input.checked).map((input) => Number(input.value));
+      if (!platformIds.length) {
+        if (error) error.textContent = 'Select at least one platform, or turn on auto-selection.';
+        return;
+      }
+    }
+    const payload = {
+      idea_ids: state.contentIdeaIds.slice(),
+      platform_ids: platformIds,
+      start: ($('ideas-content-start') || {}).value || '',
+      end: ($('ideas-content-end') || {}).value || '',
+      max_per_day: Number(($('ideas-content-max') || {}).value || 1),
+      max_platforms_per_idea: Number(($('ideas-content-max-platforms') || {}).value || 6)
+    };
+    const button = $('ideas-content-generate');
+    if (button) { button.disabled = true; button.textContent = 'Generating…'; }
+    try {
+      const data = await postJSON('/api/ideas/generate-package', payload);
+      state.contentPackage = data;
+      (data.pieces || []).forEach((piece) => { piece.include = true; });
+      renderContentPreview();
+      showContentPreview();
+      const previewError = $('ideas-content-preview-error');
+      if (previewError) previewError.textContent = '';
+    } catch (err) {
+      if (error) error.textContent = err.message || 'Could not generate content.';
+    } finally {
+      if (button) { button.disabled = false; button.textContent = 'Generate preview'; }
+    }
+  }
+
+  async function regenerateContentPiece(index) {
+    const data = state.contentPackage;
+    if (!data || !data.pieces || !data.pieces[index]) return;
+    syncContentPieces();
+    const existing = data.pieces[index];
+    const previewError = $('ideas-content-preview-error');
+    if (previewError) previewError.textContent = '';
+    try {
+      const result = await postJSON('/api/ideas/generate-piece', {
+        idea_id: existing.idea_id,
+        platform_id: existing.platform_id,
+        content_group: data.group_id,
+        variant: Date.now()
+      });
+      const fresh = result.piece || {};
+      fresh.task_date = existing.task_date;
+      fresh.best_time = existing.best_time;
+      fresh.include = existing.include !== false;
+      data.pieces[index] = fresh;
+      renderContentPreview();
+      showToast('Piece regenerated', 'success');
+    } catch (err) {
+      if (previewError) previewError.textContent = err.message || 'Could not regenerate this piece.';
+    }
+  }
+
+  async function insertContentPackage() {
+    const data = state.contentPackage;
+    const previewError = $('ideas-content-preview-error');
+    if (previewError) previewError.textContent = '';
+    if (!data) return;
+    syncContentPieces();
+    const selected = (data.pieces || []).filter((piece) => piece.include !== false && String(piece.content || '').trim() && String(piece.task_date || '').trim());
+    if (!selected.length) {
+      if (previewError) previewError.textContent = 'Include at least one piece with a date and content.';
+      return;
+    }
+    const button = $('ideas-content-insert');
+    if (button) { button.disabled = true; button.textContent = 'Inserting…'; }
+    try {
+      const result = await postJSON('/api/ideas/insert-package', {
+        group_id: data.group_id,
+        pieces: selected,
+        window_end: (data.window || {}).end || '',
+        max_per_day: data.max_per_day || Number(($('ideas-content-max') || {}).value || 1),
+        auto_reschedule: $('ideas-content-auto-reschedule') ? $('ideas-content-auto-reschedule').checked : true
+      });
+      const conflicts = result.conflicts || [];
+      const moved = (result.inserted || []).filter((item) => item.moved);
+      const notes = [];
+      if (conflicts.length) {
+        notes.push(conflicts.map((item) => (item.platform || item.piece || 'Piece') + ': ' + (item.reason || 'conflict')).join(' · '));
+      }
+      if (moved.length) {
+        notes.push('Rescheduled: ' + moved.map((item) => item.platform + ' ' + item.original_date + ' → ' + item.task_date).join(' · '));
+      }
+      if (notes.length && previewError) previewError.textContent = notes.join(' · ');
+      if (result.count) {
+        showToast(result.count + ' content piece' + (result.count === 1 ? '' : 's') + ' inserted into the calendar', 'success');
+        setTimeout(() => location.reload(), (conflicts.length || moved.length) ? 2600 : 900);
+      } else if (!conflicts.length) {
+        if (previewError) previewError.textContent = 'Nothing was inserted.';
+      }
+    } catch (err) {
+      if (previewError) previewError.textContent = err.message || 'Could not insert content.';
+    } finally {
+      if (button) { button.disabled = false; button.textContent = 'Insert approved'; }
+    }
+  }
+
   function bind() {
     const search = $('ideas-search');
     if (search) search.addEventListener('input', () => { state.query = search.value; renderAll(); });
@@ -763,6 +1088,29 @@
       if (state.mode === 'new' || !state.currentId) { showToast('Save the idea before creating content', 'error'); return; }
       openScheduleModal(state.currentId);
     });
+    const contentButton = $('ideas-content');
+    if (contentButton) contentButton.addEventListener('click', () => openContentModal());
+    const generatePackage = $('idea-generate-package');
+    if (generatePackage) generatePackage.addEventListener('click', () => {
+      if (state.mode === 'new' || !state.currentId) { showToast('Save the idea before generating a package', 'error'); return; }
+      openContentModal(state.currentId);
+    });
+    qsa('[data-content-close]').forEach((el) => el.addEventListener('click', closeContentModal));
+    const selectAllIdeas = $('ideas-content-select-all');
+    if (selectAllIdeas) selectAllIdeas.addEventListener('click', () => {
+      const ideas = contentIdeas();
+      const allSelected = ideas.length > 0 && ideas.every((idea) => state.contentIdeaIds.includes(Number(idea.id)));
+      state.contentIdeaIds = allSelected ? [] : ideas.map((idea) => Number(idea.id));
+      renderContentIdeaList();
+    });
+    const autoPlatforms = $('ideas-content-auto-platforms');
+    if (autoPlatforms) autoPlatforms.addEventListener('change', syncContentPlatforms);
+    const generateContent = $('ideas-content-generate');
+    if (generateContent) generateContent.addEventListener('click', generateContentPackage);
+    const insertContent = $('ideas-content-insert');
+    if (insertContent) insertContent.addEventListener('click', insertContentPackage);
+    const backContent = $('ideas-content-back');
+    if (backContent) backContent.addEventListener('click', showContentSetup);
     qsa('[data-schedule-close]').forEach((el) => el.addEventListener('click', closeScheduleModal));
     const scheduleSubmit = $('ideas-schedule-submit');
     if (scheduleSubmit) scheduleSubmit.addEventListener('click', submitSchedule);
@@ -774,7 +1122,8 @@
     if (today) today.addEventListener('click', () => { state.calendarDate = new Date(); renderCalendar(); });
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
-      if ($('ideas-schedule-modal') && $('ideas-schedule-modal').classList.contains('open')) closeScheduleModal();
+      if ($('ideas-content-modal') && $('ideas-content-modal').classList.contains('open')) closeContentModal();
+      else if ($('ideas-schedule-modal') && $('ideas-schedule-modal').classList.contains('open')) closeScheduleModal();
       else if ($('ideas-generate-modal') && $('ideas-generate-modal').classList.contains('open')) closeGenerateModal();
       else closeIdeaDrawer();
     });

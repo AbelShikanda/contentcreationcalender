@@ -32,6 +32,8 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg>
         Run matching
       </button>
+      <button type="button" class="ws-btn" id="intel-ai-enrich">AI enrich</button>
+      <button type="button" class="ws-btn" id="intel-ai-brief">AI brief</button>
       <button type="button" class="ws-btn ws-btn-primary" id="intel-collect">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
         Collect signals
@@ -72,6 +74,17 @@
     </article>
   </section>
 
+  <section class="ws-panel intel-brief-panel" id="intel-brief-panel" hidden>
+    <div class="ws-panel-head">
+      <div><span class="ws-eyebrow">AI brief</span><h2 id="intel-brief-title">Market brief</h2></div>
+      <div class="intel-brief-actions">
+        <button type="button" class="ws-btn ws-btn-ghost" id="intel-brief-copy">Copy</button>
+        <button type="button" class="ws-btn ws-btn-ghost" id="intel-brief-close">Close</button>
+      </div>
+    </div>
+    <div class="intel-brief-body" id="intel-brief-body"></div>
+  </section>
+
   <div class="ws-layout">
     <section class="ws-main" aria-label="Intelligence feed">
       <div class="ws-panel ws-feed-panel">
@@ -94,7 +107,10 @@
       <section class="ws-panel ws-side-panel">
         <div class="ws-side-head">
           <div><span class="ws-eyebrow">Watchlist</span><h2>Topics in focus</h2></div>
-          <a class="ws-text-link" href="{{ url_for('knowledge', org_id=org_id) }}">Manage</a>
+          <div class="intel-side-actions">
+            <button type="button" class="ws-text-link" id="intel-suggest-topics">Suggest</button>
+            <a class="ws-text-link" href="{{ url_for('knowledge', org_id=org_id) }}">Manage</a>
+          </div>
         </div>
         <div class="ws-watchlist" id="intel-watchlist">
           {% for topic in watch_topics %}
@@ -120,7 +136,7 @@
       </section>
 
       <section class="ws-panel ws-side-panel">
-        <div class="ws-side-head"><div><span class="ws-eyebrow">Next up</span><h2>Opportunity queue</h2></div></div>
+        <div class="ws-side-head"><div><span class="ws-eyebrow">Next up</span><h2>Opportunity queue</h2></div><button type="button" class="ws-text-link" id="intel-synthesize">Synthesize</button></div>
         <div class="ws-queue" id="intel-queue"></div>
       </section>
     </aside>
@@ -146,6 +162,15 @@
         <h3>Why this matters</h3>
         <p id="intel-detail-reason"></p>
         <div class="ws-chip-row" id="intel-detail-keywords"></div>
+      </div>
+      <div class="intel-detail-block" id="intel-ai-block" hidden>
+        <h3>AI analysis <span class="ws-chip" id="intel-ai-relevance"></span></h3>
+        <p id="intel-ai-analysis"></p>
+        <p id="intel-ai-angle"></p>
+      </div>
+      <div class="intel-ai-actions">
+        <button type="button" class="ws-btn ws-btn-ghost" id="intel-analyze">Analyze with AI</button>
+        <span class="ws-empty-copy" id="intel-ai-status"></span>
       </div>
       <div class="intel-detail-grid">
         <div><span>Source</span><strong id="intel-detail-source"></strong></div>

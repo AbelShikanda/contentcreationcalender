@@ -254,7 +254,7 @@
         <div class="settings-section-head">
           <span class="ws-eyebrow">Workspace</span>
           <h2>AI configuration</h2>
-          <p>Generation behavior and grounding preferences. No provider keys or secrets are exposed here.</p>
+          <p>Connect a model provider and control how it augments generation. API keys are encrypted at rest and never shown after saving.</p>
         </div>
         <form data-settings-form="ai">
           <section class="settings-card">
@@ -283,6 +283,42 @@
             </div>
             <p class="settings-note">The generator grounds drafts in the organization profile, active campaigns, watch topics and intelligence matches. Edit those source records in Knowledge Hub.</p>
             <a class="ws-text-link" href="{{ url_for('knowledge', org_id=org_id) }}">Open Knowledge Hub →</a>
+          </section>
+          <section class="settings-card" data-llm-card>
+            <div class="settings-card-head">
+              <div><span class="ws-eyebrow">Model provider</span><h3>LLM connection</h3></div>
+              <span class="ws-status {{ 'level-green' if settings.llm_ready else 'level-muted' }}" data-llm-status>{{ 'Connected' if settings.llm_ready else 'Not configured' }}</span>
+            </div>
+            <div class="settings-form-grid">
+              <label class="ws-field"><span>Provider</span>
+                <select name="llm_provider" data-llm-provider>
+                  <option value="openai" {{ 'selected' if settings.llm_provider == 'openai' else '' }}>OpenAI-compatible</option>
+                  <option value="opencode-go" {{ 'selected' if settings.llm_provider == 'opencode-go' else '' }}>OpenCode Go</option>
+                  <option value="opencode" {{ 'selected' if settings.llm_provider == 'opencode' else '' }}>OpenCode / Console</option>
+                  <option value="deepseek" {{ 'selected' if settings.llm_provider == 'deepseek' else '' }}>DeepSeek (direct)</option>
+                  <option value="anthropic" {{ 'selected' if settings.llm_provider == 'anthropic' else '' }}>Anthropic</option>
+                  <option value="google" {{ 'selected' if settings.llm_provider == 'google' else '' }}>Google Gemini</option>
+                  <option value="ollama" {{ 'selected' if settings.llm_provider == 'ollama' else '' }}>Ollama (local)</option>
+                  <option value="lmstudio" {{ 'selected' if settings.llm_provider == 'lmstudio' else '' }}>LM Studio (local)</option>
+                </select>
+              </label>
+              <label class="ws-field"><span>Model</span><input type="text" name="llm_model" value="{{ settings.llm_model }}" placeholder="deepseek-v4-pro" data-llm-model></label>
+              <label class="ws-field settings-field-full"><span>Base URL</span><input type="text" name="llm_base_url" value="{{ settings.llm_base_url }}" placeholder="https://opencode.ai/inference/go/openai/v1" data-llm-base><small>Leave blank to use the provider default.</small></label>
+              <div class="settings-note settings-field-full" data-llm-hint></div>
+              <label class="ws-field settings-field-full"><span>API key</span><input type="password" name="llm_api_key" autocomplete="new-password" placeholder="{{ settings.llm_api_key_masked or 'Paste provider key' }}"><small>{{ 'A key is stored. Paste a new value to replace it, or tick “Remove stored key” below.' if settings.llm_api_key_set else 'Stored encrypted. Local servers may not require a key.' }}</small></label>
+              <label class="ws-field"><span>Temperature</span><input type="number" step="0.1" min="0" max="2" name="llm_temperature" value="{{ settings.llm_temperature }}"></label>
+              <label class="ws-field"><span>Max output tokens</span><input type="number" min="1" max="32000" name="llm_max_tokens" value="{{ settings.llm_max_tokens }}"></label>
+              <label class="ws-field"><span>Intelligence calls / day</span><input type="number" min="0" max="500" name="llm_intel_daily_cap" value="{{ settings.llm_intel_daily_cap }}"><small>On-demand AI market analysis only.</small></label>
+              <label class="settings-toggle-row settings-field-full"><span><strong>Enable LLM assistance</strong><small>When off, the deterministic generator is used everywhere.</small></span><input type="checkbox" name="llm_enabled" class="settings-toggle" {{ 'checked' if settings.llm_enabled else '' }}></label>
+              <label class="settings-toggle-row settings-field-full"><span><strong>Use for content drafts</strong><small>Generate platform copy with the model, falling back to templates on error.</small></span><input type="checkbox" name="llm_use_content" class="settings-toggle" {{ 'checked' if settings.llm_use_content else '' }}></label>
+              <label class="settings-toggle-row settings-field-full"><span><strong>Use for idea suggestions</strong><small>Let the model propose and refine campaign ideas.</small></span><input type="checkbox" name="llm_use_ideas" class="settings-toggle" {{ 'checked' if settings.llm_use_ideas else '' }}></label>
+              <label class="settings-toggle-row settings-field-full"><span><strong>Use for intelligence analysis</strong><small>Enrich signals, score relevance, draft briefs and synthesize opportunities on demand.</small></span><input type="checkbox" name="llm_use_intelligence" class="settings-toggle" {{ 'checked' if settings.llm_use_intelligence else '' }}></label>
+              <label class="settings-toggle-row settings-field-full"><span><strong>Remove stored key</strong><small>Clear the encrypted API key when saving.</small></span><input type="checkbox" name="llm_clear_api_key" class="settings-toggle" value="1"></label>
+              <div class="settings-actions-row settings-field-full">
+                <button type="button" class="ws-btn ws-btn-ghost" data-llm-test>Test connection</button>
+                <span class="settings-note" data-llm-test-result>{{ ('Last check ' ~ settings.llm_last_check_at[:16] ~ ' · ' ~ settings.llm_last_check_status) if settings.llm_last_check_at else '' }}</span>
+              </div>
+            </div>
           </section>
         </form>
       </section>

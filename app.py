@@ -62,7 +62,32 @@ import sys as _sys
 _CONTENT_ENGINE_PATH = os.path.join(BASE_DIR, "app")
 if _CONTENT_ENGINE_PATH not in _sys.path:
     _sys.path.insert(0, _CONTENT_ENGINE_PATH)
-from content_engine import generate_content, get_generation_history, restore_generation  # noqa: E402
+from content_engine import (  # noqa: E402
+    generate_content,
+    get_generation_history,
+    restore_generation,
+    generate_package,
+    insert_package,
+    generate_piece,
+)
+from content_engine.llm_config import (  # noqa: E402
+    PROVIDER_DEFAULTS,
+    configure as configure_llm,
+    default_base_url,
+    encrypt_api_key,
+    is_ready,
+    load_llm_settings,
+    mask_api_key,
+    provider_shape,
+)
+from content_engine.llm_provider import (  # noqa: E402
+    LLMError,
+    test_connection,
+)
+from content_engine import llm_writer  # noqa: E402
+from content_engine import intelligence_ai  # noqa: E402
+
+configure_llm(app.config["SECRET_KEY"])
 
 
 def get_db():
@@ -128,6 +153,7 @@ def init_db():
             notes TEXT DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             deleted INTEGER DEFAULT 0,
+            content_group TEXT DEFAULT '',
             UNIQUE(org_id, task_date, platform_id),
             FOREIGN KEY (org_id) REFERENCES organizations(id),
             FOREIGN KEY (platform_id) REFERENCES platforms(id)
@@ -189,6 +215,7 @@ def init_db():
         ("daily_tasks", "content"),
         ("daily_tasks", "title"),
         ("daily_tasks", "best_time"),
+        ("daily_tasks", "content_group"),
     ]:
         try:
             db.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} TEXT DEFAULT ''")
@@ -223,6 +250,7 @@ def init_db():
                 best_time TEXT DEFAULT '',
                 deleted INTEGER DEFAULT 0,
                 title TEXT DEFAULT '',
+                content_group TEXT DEFAULT '',
                 UNIQUE(org_id, task_date, platform_id),
                 FOREIGN KEY (org_id) REFERENCES organizations(id),
                 FOREIGN KEY (platform_id) REFERENCES platforms(id)
@@ -245,7 +273,12 @@ def init_db():
     def add_column(table, column, decl):
         existing = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
         if column not in existing:
-            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            try:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            except sqlite3.OperationalError:
+                # The table may not exist yet on a fresh database; it is created
+                # with the full schema by a later migration pass.
+                pass
 
     for table, column, decl in [
         ("daily_tasks", "idea_id", "INTEGER"),
@@ -290,6 +323,41 @@ def init_db():
         ("company_documents", "tags", "TEXT DEFAULT ''"),
         ("company_documents", "source_name", "TEXT DEFAULT ''"),
         ("company_documents", "source_url", "TEXT DEFAULT ''"),
+        # LLM configuration (API key stored encrypted).
+        ("generation_settings", "llm_enabled", "INTEGER DEFAULT 0"),
+        ("generation_settings", "llm_provider", "TEXT DEFAULT 'openai'"),
+        ("generation_settings", "llm_base_url", "TEXT DEFAULT ''"),
+        ("generation_settings", "llm_model", "TEXT DEFAULT ''"),
+        ("generation_settings", "llm_api_key", "TEXT DEFAULT ''"),
+        ("generation_settings", "llm_temperature", "REAL DEFAULT 0.7"),
+        ("generation_settings", "llm_max_tokens", "INTEGER DEFAULT 1200"),
+        ("generation_settings", "llm_use_content", "INTEGER DEFAULT 1"),
+        ("generation_settings", "llm_use_ideas", "INTEGER DEFAULT 1"),
+        ("generation_settings", "llm_use_intelligence", "INTEGER DEFAULT 1"),
+        ("generation_settings", "llm_intel_daily_cap", "INTEGER DEFAULT 20"),
+        ("generation_settings", "llm_last_check_at", "TEXT DEFAULT ''"),
+        ("generation_settings", "llm_last_check_status", "TEXT DEFAULT ''"),
+        # Market-intelligence AI columns.
+        ("global_activities", "llm_summary", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_category", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_subcategory", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_impact_type", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_entities", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_importance", "REAL DEFAULT 0"),
+        ("global_activities", "llm_model", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_updated_at", "TEXT DEFAULT ''"),
+        ("organization_activity_matches", "llm_relevance", "REAL DEFAULT 0"),
+        ("organization_activity_matches", "llm_level", "TEXT DEFAULT ''"),
+        ("organization_activity_matches", "llm_confidence", "REAL DEFAULT 0"),
+        ("organization_activity_matches", "llm_analysis", "TEXT DEFAULT ''"),
+        ("organization_activity_matches", "llm_angle", "TEXT DEFAULT ''"),
+        ("organization_activity_matches", "llm_model", "TEXT DEFAULT ''"),
+        ("organization_activity_matches", "llm_updated_at", "TEXT DEFAULT ''"),
+        ("content_opportunities", "llm_description", "TEXT DEFAULT ''"),
+        ("content_opportunities", "llm_priority", "TEXT DEFAULT ''"),
+        ("content_opportunities", "llm_pillar", "TEXT DEFAULT ''"),
+        ("content_opportunities", "llm_model", "TEXT DEFAULT ''"),
+        ("content_opportunities", "llm_updated_at", "TEXT DEFAULT ''"),
     ]:
         add_column(table, column, decl)
     db.execute(
@@ -596,8 +664,99 @@ def init_db():
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
+
+        CREATE TABLE IF NOT EXISTS content_knowledge (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            task_id INTEGER,
+            idea_id INTEGER,
+            platform_id INTEGER,
+            title TEXT DEFAULT '',
+            platform TEXT DEFAULT '',
+            content TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            tags TEXT DEFAULT '',
+            metadata TEXT DEFAULT '',
+            source TEXT DEFAULT 'approved_content',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_content_knowledge_org_hash
+            ON content_knowledge(org_id, content_hash);
+        CREATE INDEX IF NOT EXISTS idx_content_knowledge_org ON content_knowledge(org_id);
+
+        CREATE TABLE IF NOT EXISTS llm_usage_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            feature TEXT NOT NULL,
+            model TEXT DEFAULT '',
+            tokens_in INTEGER DEFAULT 0,
+            tokens_out INTEGER DEFAULT 0,
+            cost_estimate REAL DEFAULT 0,
+            status TEXT DEFAULT 'ok',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_llm_usage_log_org_date
+            ON llm_usage_log(org_id, feature, created_at);
+
+        CREATE TABLE IF NOT EXISTS intelligence_briefs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            period_start TEXT DEFAULT '',
+            period_end TEXT DEFAULT '',
+            filters TEXT DEFAULT '',
+            content TEXT NOT NULL,
+            model TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_intelligence_briefs_org
+            ON intelligence_briefs(org_id, created_at);
         """
     )
+    db.commit()
+
+    # Post-creation migration pass: these tables are created above with their
+    # legacy columns, so the LLM and intelligence columns are added here for
+    # fresh databases (and skipped when an older database already has them).
+    for table, column, decl in [
+        ("generation_settings", "llm_enabled", "INTEGER DEFAULT 0"),
+        ("generation_settings", "llm_provider", "TEXT DEFAULT 'openai'"),
+        ("generation_settings", "llm_base_url", "TEXT DEFAULT ''"),
+        ("generation_settings", "llm_model", "TEXT DEFAULT ''"),
+        ("generation_settings", "llm_api_key", "TEXT DEFAULT ''"),
+        ("generation_settings", "llm_temperature", "REAL DEFAULT 0.7"),
+        ("generation_settings", "llm_max_tokens", "INTEGER DEFAULT 1200"),
+        ("generation_settings", "llm_use_content", "INTEGER DEFAULT 1"),
+        ("generation_settings", "llm_use_ideas", "INTEGER DEFAULT 1"),
+        ("generation_settings", "llm_use_intelligence", "INTEGER DEFAULT 1"),
+        ("generation_settings", "llm_intel_daily_cap", "INTEGER DEFAULT 20"),
+        ("generation_settings", "llm_last_check_at", "TEXT DEFAULT ''"),
+        ("generation_settings", "llm_last_check_status", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_summary", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_category", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_subcategory", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_impact_type", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_entities", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_importance", "REAL DEFAULT 0"),
+        ("global_activities", "llm_model", "TEXT DEFAULT ''"),
+        ("global_activities", "llm_updated_at", "TEXT DEFAULT ''"),
+        ("organization_activity_matches", "llm_relevance", "REAL DEFAULT 0"),
+        ("organization_activity_matches", "llm_level", "TEXT DEFAULT ''"),
+        ("organization_activity_matches", "llm_confidence", "REAL DEFAULT 0"),
+        ("organization_activity_matches", "llm_analysis", "TEXT DEFAULT ''"),
+        ("organization_activity_matches", "llm_angle", "TEXT DEFAULT ''"),
+        ("organization_activity_matches", "llm_model", "TEXT DEFAULT ''"),
+        ("organization_activity_matches", "llm_updated_at", "TEXT DEFAULT ''"),
+        ("content_opportunities", "llm_description", "TEXT DEFAULT ''"),
+        ("content_opportunities", "llm_priority", "TEXT DEFAULT ''"),
+        ("content_opportunities", "llm_pillar", "TEXT DEFAULT ''"),
+        ("content_opportunities", "llm_model", "TEXT DEFAULT ''"),
+        ("content_opportunities", "llm_updated_at", "TEXT DEFAULT ''"),
+    ]:
+        add_column(table, column, decl)
     db.commit()
 
     # Ensure content_opportunities has pillar column (backward-compatible)
@@ -2078,9 +2237,15 @@ def ideas(org_id):
     session["org_id"] = org_id
     idea_rows = db.execute(
         """
-        SELECT ci.*, p.name AS platform_name
+        SELECT ci.*, p.name AS platform_name,
+               COALESCE(t.linked_count, 0) AS linked_task_count
         FROM content_ideas ci
         LEFT JOIN platforms p ON p.id = ci.platform_id
+        LEFT JOIN (
+            SELECT idea_id, COUNT(*) AS linked_count
+            FROM daily_tasks WHERE deleted = 0
+            GROUP BY idea_id
+        ) t ON t.idea_id = ci.id
         WHERE ci.org_id = ?
         ORDER BY ci.created_at DESC, ci.id DESC
         """,
@@ -2099,11 +2264,12 @@ def ideas(org_id):
         "scheduled": counts.get("scheduled", 0) + counts.get("published", 0),
         "archived": counts.get("archived", 0),
         "published": counts.get("published", 0),
-        "linked": sum(1 for row in idea_list if row.get("converted_task_id")),
+        "linked": sum(1 for row in idea_list if row.get("converted_task_id") or row.get("linked_task_count")),
     }
     pillars = sorted({row.get("pillar") for row in idea_list if row.get("pillar")})
     platforms = db.execute(
-        "SELECT id, name, format, tier FROM platforms WHERE org_id = ? AND active = 1 ORDER BY tier, name",
+        "SELECT id, name, format, frequency, best_time, tier, active "
+        "FROM platforms WHERE org_id = ? AND active = 1 ORDER BY tier, name, id",
         (org_id,),
     ).fetchall()
     orgs = db.execute("SELECT * FROM organizations ORDER BY name").fetchall()
@@ -2810,6 +2976,64 @@ def api_switch_org():
     return jsonify({"ok": True, "org_id": org_id})
 
 
+def _capture_content_knowledge(db, task_id):
+    """Store a completed task's content as reusable approved knowledge."""
+    row = db.execute(
+        """
+        SELECT dt.id, dt.org_id, dt.idea_id, dt.platform_id, dt.title, dt.content,
+               dt.task_date, p.name AS platform_name
+        FROM daily_tasks dt
+        JOIN platforms p ON p.id = dt.platform_id
+        WHERE dt.id = ? AND dt.deleted = 0
+        """,
+        (task_id,),
+    ).fetchone()
+    if not row:
+        return False
+    text = (row["content"] or "").strip() or (row["title"] or "").strip()
+    if not text:
+        return False
+    idea_title = ""
+    tags = ""
+    if row["idea_id"]:
+        idea = db.execute(
+            "SELECT title, tags FROM content_ideas WHERE id = ? AND org_id = ?",
+            (row["idea_id"], row["org_id"]),
+        ).fetchone()
+        if idea:
+            idea_title = idea["title"] or ""
+            tags = idea["tags"] or ""
+    title = (row["title"] or idea_title or "").strip()[:200]
+    content_hash = hashlib.sha256(
+        ((row["org_id"] or 0), text.lower(), title.lower()).__str__().encode("utf-8")
+    ).hexdigest()
+    metadata = json.dumps({
+        "task_id": row["id"],
+        "task_date": row["task_date"] or "",
+        "platform": row["platform_name"] or "",
+    })
+    db.execute(
+        """
+        INSERT INTO content_knowledge
+            (org_id, task_id, idea_id, platform_id, title, platform, content,
+             content_hash, tags, metadata, source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved_content')
+        ON CONFLICT(org_id, content_hash) DO UPDATE SET
+            title = excluded.title,
+            content = excluded.content,
+            tags = excluded.tags,
+            metadata = excluded.metadata,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (
+            row["org_id"], row["id"], row["idea_id"], row["platform_id"],
+            title, row["platform_name"] or "", text, content_hash, tags, metadata,
+        ),
+    )
+    db.commit()
+    return True
+
+
 @app.route("/api/toggle/<int:task_id>", methods=["POST"])
 def toggle_task(task_id):
     db = get_db()
@@ -2821,6 +3045,11 @@ def toggle_task(task_id):
         return err
     new_status = "done" if task["status"] != "done" else "pending"
     db.execute("UPDATE daily_tasks SET status = ? WHERE id = ?", (new_status, task_id))
+    if new_status == "done":
+        try:
+            _capture_content_knowledge(db, task_id)
+        except Exception:  # noqa: BLE001 - completion must not fail on capture
+            db.rollback()
     db.commit()
     return jsonify({"status": new_status, "org_id": task["org_id"]})
 
@@ -2935,7 +3164,7 @@ def update_task(task_id):
         return jsonify(payload)
     data = request.get_json(silent=True) or {}
     exists = db.execute(
-        "SELECT id, org_id, task_date, platform_id FROM daily_tasks WHERE id = ? AND deleted = 0",
+        "SELECT id, org_id, task_date, platform_id, status FROM daily_tasks WHERE id = ? AND deleted = 0",
         (task_id,),
     ).fetchone()
     if not exists:
@@ -3065,6 +3294,11 @@ def update_task(task_id):
         return jsonify({"error": "no fields"}), 400
     vals.append(task_id)
     db.execute(f"UPDATE daily_tasks SET {', '.join(fields)} WHERE id = ?", vals)
+    if data.get("status") == "done" and exists["status"] != "done":
+        try:
+            _capture_content_knowledge(db, task_id)
+        except Exception:  # noqa: BLE001 - completion must not fail on capture
+            pass
     db.commit()
     return jsonify({"ok": True})
 
@@ -3098,9 +3332,15 @@ def _idea_metrics(idea_rows):
 
 def _idea_query(db, org_id, idea_id=None):
     sql = """
-        SELECT ci.*, p.name AS platform_name
+        SELECT ci.*, p.name AS platform_name,
+               COALESCE(t.linked_count, 0) AS linked_task_count
         FROM content_ideas ci
         LEFT JOIN platforms p ON p.id = ci.platform_id
+        LEFT JOIN (
+            SELECT idea_id, COUNT(*) AS linked_count
+            FROM daily_tasks WHERE deleted = 0
+            GROUP BY idea_id
+        ) t ON t.idea_id = ci.id
         WHERE ci.org_id = ?
     """
     params = [org_id]
@@ -3277,8 +3517,20 @@ def _idea_suggestions(org_id, limit=5):
             "medium",
             {"kind": "profile", "title": company, "name": "Company profile"},
         )
-    return suggestions[:limit]
 
+    try:
+        llm_ideas, _info = llm_writer.suggest_ideas(
+            db, org_id, profile, company, audience, industry, seen, max(1, limit // 2)
+        )
+        for idea in reversed(llm_ideas):
+            key = " ".join((idea.get("title") or "").lower().split())
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            suggestions.insert(0, idea)
+    except Exception:  # noqa: BLE001 - AI suggestions are optional
+        pass
+    return suggestions[:limit]
 
 @app.route("/api/ideas", methods=["GET"])
 def api_list_ideas():
@@ -3534,6 +3786,109 @@ def api_create_content_from_idea(idea_id):
     )
     db.commit()
     return jsonify({"ok": True, "task_id": task_id, "idea": _idea_row(db, org_id, idea_id)})
+
+
+@app.route("/api/ideas/generate-package", methods=["POST"])
+def api_generate_idea_package():
+    """Build a preview package of platform-specific content for selected ideas."""
+    org_id = get_current_org_id()
+    if not org_id:
+        return jsonify({"error": "no organization selected"}), 400
+    data = request.get_json(silent=True) or {}
+    raw_ids = data.get("idea_ids")
+    if raw_ids is None and data.get("idea_id") is not None:
+        raw_ids = [data.get("idea_id")]
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return jsonify({"error": "idea_ids is required"}), 400
+    try:
+        idea_ids = [int(value) for value in raw_ids]
+    except (TypeError, ValueError):
+        return jsonify({"error": "idea_ids must be integers"}), 400
+    platform_ids = data.get("platform_ids")
+    if platform_ids:
+        if not isinstance(platform_ids, list):
+            return jsonify({"error": "platform_ids must be a list"}), 400
+        try:
+            platform_ids = [int(value) for value in platform_ids]
+        except (TypeError, ValueError):
+            return jsonify({"error": "platform_ids must be integers"}), 400
+    else:
+        platform_ids = None
+    try:
+        max_per_day = int(data.get("max_per_day") or 1)
+    except (TypeError, ValueError):
+        max_per_day = 1
+    try:
+        max_platforms = int(data.get("max_platforms_per_idea") or 6)
+    except (TypeError, ValueError):
+        max_platforms = 6
+    db = get_db()
+    result = generate_package(
+        db, org_id, idea_ids, platform_ids,
+        start=(data.get("start") or "").strip() or None,
+        end=(data.get("end") or "").strip() or None,
+        max_per_day=max_per_day,
+        max_platforms_per_idea=max(1, min(12, max_platforms)),
+        seed=data.get("seed"),
+        group_id=(data.get("group_id") or "").strip() or None,
+    )
+    return jsonify(result)
+
+
+@app.route("/api/ideas/generate-piece", methods=["POST"])
+def api_generate_idea_piece():
+    """Regenerate a single platform piece without scheduling it."""
+    org_id = get_current_org_id()
+    if not org_id:
+        return jsonify({"error": "no organization selected"}), 400
+    data = request.get_json(silent=True) or {}
+    try:
+        idea_id = int(data.get("idea_id"))
+        platform_id = int(data.get("platform_id"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "idea_id and platform_id are required"}), 400
+    variant = data.get("variant")
+    if variant is not None:
+        try:
+            variant = int(variant)
+        except (TypeError, ValueError):
+            variant = None
+    piece = generate_piece(
+        get_db(), org_id, idea_id, platform_id,
+        variant=variant,
+        content_group=(data.get("content_group") or "").strip() or None,
+    )
+    if not piece:
+        return jsonify({"error": "idea or platform not found"}), 404
+    return jsonify({"ok": True, "piece": piece})
+
+
+@app.route("/api/ideas/insert-package", methods=["POST"])
+def api_insert_idea_package():
+    """Insert approved preview pieces into the existing content calendar."""
+    org_id = get_current_org_id()
+    if not org_id:
+        return jsonify({"error": "no organization selected"}), 400
+    data = request.get_json(silent=True) or {}
+    pieces = data.get("pieces")
+    if not isinstance(pieces, list) or not pieces:
+        return jsonify({"error": "pieces is required"}), 400
+    group_id = (data.get("group_id") or "").strip() or secrets.token_hex(16)
+    try:
+        max_per_day = int(data.get("max_per_day") or 1)
+    except (TypeError, ValueError):
+        max_per_day = 1
+    auto_reschedule = data.get("auto_reschedule", True)
+    if isinstance(auto_reschedule, str):
+        auto_reschedule = auto_reschedule.strip().lower() not in ("", "0", "false", "no", "off")
+    result = insert_package(
+        get_db(), org_id, group_id, pieces,
+        window_end=(data.get("window_end") or data.get("end") or "").strip() or None,
+        max_per_day=max_per_day,
+        auto_reschedule=bool(auto_reschedule),
+        extend_days=data.get("extend_days"),
+    )
+    return jsonify(result)
 
 
 @app.route("/api/platforms/<int:pid>/toggle", methods=["POST"])
@@ -4309,6 +4664,46 @@ def api_delete_document(doc_id):
     return jsonify({"ok": True})
 
 
+# ---------- Approved content knowledge ----------
+@app.route("/api/orgs/<int:org_id>/content-knowledge", methods=["GET"])
+def api_list_content_knowledge(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    rows = db.execute(
+        "SELECT * FROM content_knowledge WHERE org_id = ? ORDER BY created_at DESC, id DESC",
+        (org_id,),
+    ).fetchall()
+    return jsonify({"ok": True, "items": [dict(r) for r in rows]})
+
+
+@app.route("/api/content-knowledge/<int:item_id>", methods=["GET"])
+def api_get_content_knowledge(item_id):
+    db = get_db()
+    row = db.execute("SELECT * FROM content_knowledge WHERE id = ?", (item_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    return jsonify({"ok": True, "item": dict(row)})
+
+
+@app.route("/api/content-knowledge/<int:item_id>", methods=["DELETE"])
+def api_delete_content_knowledge(item_id):
+    db = get_db()
+    row = db.execute("SELECT org_id FROM content_knowledge WHERE id = ?", (item_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    db.execute("DELETE FROM content_knowledge WHERE id = ?", (item_id,))
+    db.commit()
+    return jsonify({"ok": True})
+
+
 # ---------- Content Pillars ----------
 @app.route("/api/orgs/<int:org_id>/pillars", methods=["GET"])
 def api_list_pillars(org_id):
@@ -4480,21 +4875,60 @@ def api_delete_watch_topic(topic_id):
 
 
 # ---------- Generation Settings ----------
+def _generation_settings_payload(db, org_id):
+    settings = load_llm_settings(db, org_id, app.config["SECRET_KEY"])
+    row = db.execute(
+        "SELECT * FROM generation_settings WHERE org_id = ?", (org_id,)
+    ).fetchone()
+    payload = {
+        "generation_preference": "balanced",
+        "prioritize_global": 1,
+        "auto_generate": 0,
+        "max_generations_per_day": 10,
+    }
+    if row is not None:
+        for key in payload:
+            if key in row.keys():
+                payload[key] = row[key]
+    payload.update({
+        "llm_enabled": 1 if settings["enabled"] else 0,
+        "llm_provider": settings["provider"],
+        "llm_base_url": settings["base_url"],
+        "llm_model": settings["model"],
+        "llm_temperature": settings["temperature"],
+        "llm_max_tokens": settings["max_tokens"],
+        "llm_use_content": 1 if settings["use_content"] else 0,
+        "llm_use_ideas": 1 if settings["use_ideas"] else 0,
+        "llm_use_intelligence": 1 if settings["use_intelligence"] else 0,
+        "llm_intel_daily_cap": settings["intel_daily_cap"],
+        "llm_last_check_at": settings["last_check_at"],
+        "llm_last_check_status": settings["last_check_status"],
+        "llm_api_key": "",
+        "llm_api_key_set": settings["api_key_stored"],
+        "llm_api_key_masked": mask_api_key(settings["api_key"]) if settings["api_key_stored"] else "",
+        "llm_ready": is_ready(settings),
+        "llm_shape": settings["shape"],
+        "llm_provider_defaults": PROVIDER_DEFAULTS,
+    })
+    return payload
+
+
+def _redact_settings_row(row):
+    if row is None:
+        return []
+    item = dict(row)
+    item["llm_api_key"] = ""
+    item["llm_api_key_set"] = bool(row["llm_api_key"]) if "llm_api_key" in row.keys() else False
+    return [item]
+
+
 @app.route("/api/orgs/<int:org_id>/generation-settings", methods=["GET"])
 def api_get_generation_settings(org_id):
     err = _org_or_404(org_id)
     if err:
         return err
     db = get_db()
-    row = db.execute("SELECT * FROM generation_settings WHERE org_id = ?", (org_id,)).fetchone()
-    if not row:
-        return jsonify({"ok": True, "settings": {
-            "generation_preference": "balanced",
-            "prioritize_global": 1,
-            "auto_generate": 0,
-            "max_generations_per_day": 10,
-        }})
-    return jsonify({"ok": True, "settings": dict(row)})
+    return jsonify({"ok": True, "settings": _generation_settings_payload(db, org_id)})
 
 
 @app.route("/api/orgs/<int:org_id>/generation-settings", methods=["POST"])
@@ -4508,6 +4942,33 @@ def api_save_generation_settings(org_id):
     for f in ("generation_preference", "prioritize_global", "auto_generate", "max_generations_per_day"):
         if f in data:
             updates[f] = data[f]
+    if "llm_provider" in data:
+        updates["llm_provider"] = (data.get("llm_provider") or "openai").strip().lower()
+    if "llm_base_url" in data:
+        updates["llm_base_url"] = (data.get("llm_base_url") or "").strip()
+    if "llm_model" in data:
+        updates["llm_model"] = (data.get("llm_model") or "").strip()
+    for f in ("llm_enabled", "llm_use_content", "llm_use_ideas", "llm_use_intelligence"):
+        if f in data:
+            updates[f] = 1 if data.get(f) else 0
+    if "llm_temperature" in data:
+        try:
+            updates["llm_temperature"] = max(0.0, min(2.0, float(data.get("llm_temperature"))))
+        except (TypeError, ValueError):
+            return jsonify({"error": "invalid llm_temperature"}), 400
+    for f, minimum, maximum in (("llm_max_tokens", 1, 32000), ("llm_intel_daily_cap", 0, 500)):
+        if f in data:
+            try:
+                value = int(data.get(f))
+            except (TypeError, ValueError):
+                return jsonify({"error": "invalid %s" % f}), 400
+            updates[f] = max(minimum, min(maximum, value))
+    if data.get("llm_clear_api_key"):
+        updates["llm_api_key"] = ""
+    elif data.get("llm_api_key"):
+        raw_key = str(data.get("llm_api_key")).strip()
+        if raw_key and set(raw_key) != {"\u2022"} and not raw_key.startswith("\u2022"):
+            updates["llm_api_key"] = encrypt_api_key(app.config["SECRET_KEY"], raw_key)
     if not updates:
         return jsonify({"error": "no fields"}), 400
     updates["updated_at"] = datetime.utcnow().isoformat()
@@ -4522,7 +4983,60 @@ def api_save_generation_settings(org_id):
         vals = list(updates.values()) + [org_id]
         db.execute(f"INSERT INTO generation_settings ({cols}) VALUES ({placeholders})", vals)
     db.commit()
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "settings": _generation_settings_payload(db, org_id)})
+
+
+@app.route("/api/orgs/<int:org_id>/llm/test", methods=["POST"])
+def api_llm_test(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    settings = load_llm_settings(db, org_id, app.config["SECRET_KEY"])
+    data = request.get_json(silent=True) or {}
+    if data.get("provider"):
+        settings["provider"] = str(data["provider"]).strip().lower()
+        settings["shape"] = provider_shape(settings["provider"])
+    if "base_url" in data:
+        settings["base_url"] = (data.get("base_url") or "").strip() or default_base_url(settings["provider"])
+    if "model" in data:
+        settings["model"] = (data.get("model") or "").strip()
+    if data.get("api_key"):
+        settings["api_key"] = str(data.get("api_key")).strip()
+    if not settings.get("model"):
+        return jsonify({"ok": False, "error": "Model is required before testing."}), 400
+    if not settings.get("base_url"):
+        return jsonify({"ok": False, "error": "Base URL is required before testing."}), 400
+    if not settings.get("api_key") and settings.get("provider") not in ("ollama", "lmstudio"):
+        return jsonify({"ok": False, "error": "API key is required before testing."}), 400
+    try:
+        result = test_connection(settings)
+    except LLMError as exc:
+        status = "error: %s" % str(exc)[:180]
+        _record_llm_check(db, org_id, status)
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:  # noqa: BLE001 - surface unexpected client errors
+        _record_llm_check(db, org_id, "error")
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    _record_llm_check(db, org_id, "ok")
+    return jsonify({"ok": True, "model": result.model, "message": "Connection successful."})
+
+
+def _record_llm_check(db, org_id, status):
+    now = datetime.utcnow().isoformat()
+    existing = db.execute("SELECT id FROM generation_settings WHERE org_id = ?", (org_id,)).fetchone()
+    if existing:
+        db.execute(
+            "UPDATE generation_settings SET llm_last_check_at = ?, llm_last_check_status = ? WHERE org_id = ?",
+            (now, status, org_id),
+        )
+    else:
+        db.execute(
+            "INSERT INTO generation_settings (org_id, llm_last_check_at, llm_last_check_status) "
+            "VALUES (?, ?, ?)",
+            (org_id, now, status),
+        )
+    db.commit()
 
 
 @app.route("/api/orgs/<int:org_id>/export", methods=["GET"])
@@ -4540,6 +5054,9 @@ def api_export_org(org_id):
 
     profile = db.execute("SELECT * FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
     documents = rows(_doc_select_sql(include_text=True) + " WHERE org_id = ? ORDER BY id", (org_id,))
+    settings_row = db.execute(
+        "SELECT * FROM generation_settings WHERE org_id = ?", (org_id,)
+    ).fetchone()
     export = {
         "exported_at": datetime.utcnow().isoformat(),
         "organization": dict(org),
@@ -4553,7 +5070,9 @@ def api_export_org(org_id):
         "platforms": rows("SELECT * FROM platforms WHERE org_id = ? ORDER BY id", (org_id,)),
         "ideas": rows("SELECT * FROM content_ideas WHERE org_id = ? ORDER BY id", (org_id,)),
         "tasks": rows("SELECT * FROM daily_tasks WHERE org_id = ? ORDER BY id", (org_id,)),
-        "generation_settings": rows("SELECT * FROM generation_settings WHERE org_id = ?", (org_id,)),
+        "content_knowledge": rows("SELECT * FROM content_knowledge WHERE org_id = ? ORDER BY id", (org_id,)),
+        "intelligence_briefs": rows("SELECT * FROM intelligence_briefs WHERE org_id = ? ORDER BY id", (org_id,)),
+        "generation_settings": _redact_settings_row(settings_row),
     }
     filename = f"organization-{org_id}-{date.today().isoformat()}.json"
     return Response(
@@ -5275,7 +5794,9 @@ def api_org_intelligence(org_id):
     sql = """
         SELECT m.*, ga.title, ga.description, ga.category, ga.source_name, ga.source_url,
                ga.published_at, ga.discovered_at, ga.event_date, ga.importance_score,
-               ga.country, ga.subcategory
+               ga.country, ga.subcategory, ga.llm_summary, ga.llm_category,
+               ga.llm_subcategory, ga.llm_impact_type, ga.llm_entities,
+               ga.llm_importance, ga.llm_model, ga.llm_updated_at
         FROM organization_activity_matches m
         JOIN global_activities ga ON ga.id = m.activity_id
         WHERE m.org_id = ? AND ga.status = 'active'
@@ -5298,6 +5819,128 @@ def api_org_intelligence(org_id):
     sql += " ORDER BY m.relevance_score DESC, ga.published_at DESC"
     rows = db.execute(sql, params).fetchall()
     return jsonify({"ok": True, "matches": [dict(r) for r in rows]})
+
+
+def _ai_result_response(result):
+    if result.get("ok"):
+        return jsonify(result)
+    reason = result.get("reason")
+    payload = dict(result)
+    if reason == "disabled":
+        payload["error"] = "Enable LLM intelligence in Settings \u2192 AI configuration."
+        return jsonify(payload), 400
+    if reason == "cap":
+        payload["error"] = "Daily intelligence AI limit reached."
+        return jsonify(payload), 429
+    payload.setdefault("error", "AI analysis failed.")
+    return jsonify(payload), 400
+
+
+def _int_list(data, key):
+    values = data.get(key)
+    if not isinstance(values, list):
+        return None
+    result = []
+    for value in values:
+        try:
+            result.append(int(value))
+        except (TypeError, ValueError):
+            continue
+    return result or None
+
+
+@app.route("/api/orgs/<int:org_id>/intelligence/enrich", methods=["POST"])
+def api_intelligence_enrich(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    try:
+        limit = int(data.get("limit") or 10)
+    except (TypeError, ValueError):
+        limit = 10
+    result = intelligence_ai.enrich_activities(
+        get_db(), org_id,
+        activity_ids=_int_list(data, "activity_ids"),
+        limit=limit,
+    )
+    return _ai_result_response(result)
+
+
+@app.route("/api/orgs/<int:org_id>/intelligence/analyze", methods=["POST"])
+def api_intelligence_analyze(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    try:
+        limit = int(data.get("limit") or 10)
+    except (TypeError, ValueError):
+        limit = 10
+    result = intelligence_ai.analyze_matches(
+        get_db(), org_id,
+        match_ids=_int_list(data, "match_ids"),
+        limit=limit,
+    )
+    return _ai_result_response(result)
+
+
+@app.route("/api/orgs/<int:org_id>/intelligence/brief", methods=["POST"])
+def api_intelligence_brief(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    result = intelligence_ai.generate_brief(
+        get_db(), org_id,
+        start=(data.get("start") or "").strip() or None,
+        end=(data.get("end") or "").strip() or None,
+    )
+    return _ai_result_response(result)
+
+
+@app.route("/api/orgs/<int:org_id>/intelligence/briefs", methods=["GET"])
+def api_intelligence_briefs(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    try:
+        limit = int(request.args.get("limit") or 20)
+    except (TypeError, ValueError):
+        limit = 20
+    return jsonify({"ok": True, "briefs": intelligence_ai.list_briefs(get_db(), org_id, limit)})
+
+
+@app.route("/api/orgs/<int:org_id>/intelligence/suggest-topics", methods=["POST"])
+def api_intelligence_suggest_topics(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    try:
+        limit = int(data.get("limit") or 5)
+    except (TypeError, ValueError):
+        limit = 5
+    result = intelligence_ai.suggest_topics(get_db(), org_id, limit=limit)
+    return _ai_result_response(result)
+
+
+@app.route("/api/orgs/<int:org_id>/intelligence/opportunities/synthesize", methods=["POST"])
+def api_intelligence_synthesize_opportunities(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    try:
+        limit = int(data.get("limit") or 10)
+    except (TypeError, ValueError):
+        limit = 10
+    result = intelligence_ai.synthesize_opportunities(
+        get_db(), org_id,
+        opportunity_ids=_int_list(data, "opportunity_ids"),
+        limit=limit,
+    )
+    return _ai_result_response(result)
 
 
 @app.route("/api/matches/<int:match_id>/review", methods=["POST"])
@@ -5674,7 +6317,7 @@ def api_generate_content(task_id):
     db = get_db()
     task = db.execute(
         """
-        SELECT dt.id, dt.org_id, dt.task_date, dt.platform_id, dt.content, dt.status,
+        SELECT dt.id, dt.org_id, dt.task_date, dt.platform_id, dt.idea_id, dt.content, dt.status,
                p.name AS platform_name
         FROM daily_tasks dt
         JOIN platforms p ON p.id = dt.platform_id
@@ -5718,6 +6361,7 @@ def api_generate_content(task_id):
         task["platform_name"],
         preference=preference,
         idea_override=idea_title,
+        idea_id=task["idea_id"],
     )
     return jsonify(result)
 
@@ -6021,6 +6665,29 @@ def knowledge(org_id):
             "created_at": source.get("created_at") or "",
             "updated_at": source.get("last_checked") or source.get("updated_at") or source.get("created_at") or "",
         })
+    approved_content = [
+        dict(r) for r in db.execute(
+            "SELECT * FROM content_knowledge WHERE org_id = ? ORDER BY created_at DESC, id DESC",
+            (org_id,),
+        ).fetchall()
+    ]
+    for entry in approved_content:
+        tags = [tag.strip() for tag in (entry.get("tags") or "").split(",") if tag.strip()]
+        content = entry.get("content") or ""
+        items.append({
+            "id": f"approved-{entry['id']}",
+            "kind": "approved",
+            "record_id": entry["id"],
+            "title": entry.get("title") or "Approved content",
+            "description": content[:300],
+            "category": "Approved Content",
+            "source": entry.get("platform") or "Completed content",
+            "status": "approved",
+            "tags": tags,
+            "created_at": entry.get("created_at") or "",
+            "updated_at": entry.get("updated_at") or entry.get("created_at") or "",
+            "text_preview": content[:300],
+        })
 
     if profile:
         profile_fields = [
@@ -6071,7 +6738,7 @@ def knowledge(org_id):
     suggested_categories = [
         "Organization Profile", "Products & Services", "Target Audience",
         "Brand Guidelines", "Competitors", "Content Strategy",
-        "Market Research", "Custom Knowledge", "Sources",
+        "Market Research", "Custom Knowledge", "Sources", "Approved Content",
     ]
     category_counts = {}
     for item in items:
@@ -6135,13 +6802,7 @@ def settings_page(org_id):
     if not org:
         return redirect(url_for("index"))
     session["org_id"] = org_id
-    row = db.execute("SELECT * FROM generation_settings WHERE org_id = ?", (org_id,)).fetchone()
-    settings = dict(row) if row else {
-        "generation_preference": "balanced",
-        "prioritize_global": 1,
-        "auto_generate": 0,
-        "max_generations_per_day": 10,
-    }
+    settings = _generation_settings_payload(db, org_id)
     profile_row = db.execute("SELECT * FROM company_profiles WHERE org_id = ?", (org_id,)).fetchone()
     profile = dict(profile_row) if profile_row else {}
     counts = {}

@@ -14,7 +14,7 @@
     return;
   }
 
-  const FILTER_KEY = 'cc.calendarFilters';
+  const FILTER_KEY = 'cc.calendarFilters.v2';
 
   const daysEl = document.getElementById('calendar-days-data');
   const platformsEl = document.getElementById('calendar-platforms-data');
@@ -40,7 +40,7 @@
     tier: '',
     status: '',
     readiness: '',
-    hideEmpty: true,
+    hideEmpty: window.matchMedia ? window.matchMedia('(max-width: 760px)').matches : false,
     density: 'comfortable',
     dayDate: null,
     daySearch: '',
@@ -129,7 +129,9 @@
         state.tier = saved.tier || '';
         state.status = saved.status || '';
         state.readiness = saved.readiness || '';
-        state.hideEmpty = saved.hideEmpty === undefined ? true : !!saved.hideEmpty;
+        state.hideEmpty = saved.hideEmpty === undefined
+          ? (window.matchMedia ? window.matchMedia('(max-width: 760px)').matches : false)
+          : !!saved.hideEmpty;
         state.density = saved.density === 'compact' ? 'compact' : 'comfortable';
       }
     } catch (err) { /* ignore */ }
@@ -176,7 +178,9 @@
         more.textContent = '+' + extra + ' more';
       }
       const hide = state.hideEmpty && matching === 0 && !cell.classList.contains('is-today');
-      cell.hidden = hide;
+      // Never remove a month-grid cell from layout: CSS Grid would reflow the
+      // remaining cells and dates would land under the wrong weekday.
+      cell.hidden = false;
       cell.classList.toggle('is-filtered-out', hide);
       resultCount += matching;
     });

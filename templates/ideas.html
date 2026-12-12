@@ -26,6 +26,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.7 3.8L18 8.5l-3.3 2.7.8 4.3L12 13.4l-3.5 2.1.8-4.3L6 8.5l4.3-1.7Z"/><path d="M5 19h14"/></svg>
         Generate drafts
       </button>
+      <button type="button" class="ws-btn" id="ideas-content">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="m9 15 2 2 4-4"/></svg>
+        Generate content
+      </button>
       <button type="button" class="ws-btn ws-btn-primary" id="ideas-new">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         New idea
@@ -161,6 +165,7 @@
       <div class="ws-drawer-secondary">
         <button type="button" class="ws-btn ws-btn-danger-ghost" id="idea-archive">Archive</button>
         <button type="button" class="ws-btn ws-btn-ghost" id="idea-create-content">Create content</button>
+        <button type="button" class="ws-btn ws-btn-ghost" id="idea-generate-package">Generate package</button>
       </div>
       <button type="button" class="ws-btn ws-btn-primary" id="idea-save">Save changes</button>
     </footer>
@@ -212,6 +217,72 @@
     <footer class="ws-modal-foot">
       <button type="button" class="ws-btn" data-schedule-close>Cancel</button>
       <button type="button" class="ws-btn ws-btn-primary" id="ideas-schedule-submit">Create content task</button>
+    </footer>
+  </div>
+</div>
+
+<div class="ws-modal" id="ideas-content-modal" aria-hidden="true">
+  <div class="ws-modal-backdrop" data-content-close></div>
+  <div class="ws-modal-panel ws-modal-wide idea-content-modal-panel" role="dialog" aria-modal="true" aria-labelledby="ideas-content-title">
+    <header class="ws-drawer-head">
+      <div><span class="ws-eyebrow">Ideas → Calendar</span><h2 id="ideas-content-title">Generate content package</h2></div>
+      <button type="button" class="ws-icon-btn" data-content-close aria-label="Close content generator">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="ws-modal-body">
+      <div id="ideas-content-setup">
+        <p class="ws-modal-lead">Turn stored ideas into platform-specific content. The generator uses your brand settings, knowledge base and active platform configuration, then distributes the pieces across the existing calendar.</p>
+        <div class="idea-content-grid">
+          <section class="ws-panel ws-side-panel idea-content-source">
+            <div class="ws-side-head">
+              <div><span class="ws-eyebrow">Source ideas</span><h3>Select ideas</h3></div>
+              <div class="idea-content-source-actions">
+                <span class="ws-result-count" id="ideas-content-selected">0 selected</span>
+                <button type="button" class="ws-text-link" id="ideas-content-select-all">Select all</button>
+              </div>
+            </div>
+            <div class="idea-content-idea-list" id="ideas-content-idea-list"></div>
+          </section>
+          <section class="ws-panel ws-side-panel">
+            <div class="ws-side-head"><div><span class="ws-eyebrow">Publishing window</span><h3>Schedule settings</h3></div></div>
+            <div class="ws-form-grid">
+              <label class="ws-field"><span>Start date</span><input type="date" id="ideas-content-start"></label>
+              <label class="ws-field"><span>End date</span><input type="date" id="ideas-content-end"></label>
+              <label class="ws-field"><span>Max items per day</span><input type="number" id="ideas-content-max" min="1" max="4" value="1"></label>
+              <label class="ws-field"><span>Platforms per idea</span><input type="number" id="ideas-content-max-platforms" min="1" max="12" value="6"></label>
+            </div>
+            <label class="ws-toggle settings-field-full" for="ideas-content-auto-platforms">
+              <input type="checkbox" id="ideas-content-auto-platforms" checked>
+              <span>Auto-select suitable platforms</span>
+            </label>
+            <label class="ws-toggle settings-field-full" for="ideas-content-auto-reschedule">
+              <input type="checkbox" id="ideas-content-auto-reschedule" checked>
+              <span>Auto-reschedule conflicts to the next free date</span>
+            </label>
+            <div id="ideas-content-platforms-wrap" hidden>
+              <span class="ws-eyebrow">Choose platforms</span>
+              <div class="idea-content-platforms" id="ideas-content-platforms"></div>
+            </div>
+            <p class="ws-form-error" id="ideas-content-error"></p>
+          </section>
+        </div>
+      </div>
+      <div id="ideas-content-preview" hidden>
+        <div class="idea-content-summary" id="ideas-content-summary"></div>
+        <div class="idea-content-pieces" id="ideas-content-pieces"></div>
+        <p class="ws-form-error" id="ideas-content-preview-error"></p>
+      </div>
+    </div>
+    <footer class="ws-modal-foot">
+      <div class="ws-drawer-secondary">
+        <button type="button" class="ws-btn ws-btn-ghost" id="ideas-content-back" hidden>Back to setup</button>
+      </div>
+      <div class="ws-drawer-secondary">
+        <button type="button" class="ws-btn" data-content-close>Cancel</button>
+        <button type="button" class="ws-btn ws-btn-primary" id="ideas-content-generate">Generate preview</button>
+        <button type="button" class="ws-btn ws-btn-primary" id="ideas-content-insert" hidden>Insert approved</button>
+      </div>
     </footer>
   </div>
 </div>

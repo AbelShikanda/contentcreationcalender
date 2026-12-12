@@ -13,7 +13,8 @@
     query: '',
     topic: '',
     range: 'all',
-    selectedId: null
+    selectedId: null,
+    suggestions: []
   };
 
   const $ = (id) => document.getElementById(id);
@@ -227,6 +228,8 @@
   function feedCard(match) {
     const chips = keywords(match).map((keyword) => '<span class="ws-chip">' + esc(keyword) + '</span>').join('');
     const reason = match.match_reason ? '<p class="intel-card-reason">' + esc(match.match_reason) + '</p>' : '';
+    const aiBadge = match.llm_summary ? '<span class="intel-ai-badge">AI</span>' : '';
+    const description = match.llm_summary || match.description || '';
     const ideaBanner = match.content_idea_id
       ? '<span class="intel-converted"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg> Idea linked</span>'
       : '';
@@ -239,13 +242,14 @@
           '<div class="intel-card-copy">' +
             '<div class="intel-card-top">' +
               '<span class="ws-status ' + levelClass(match.relevance_level) + '">' + esc(levelLabel(match.relevance_level)) + '</span>' +
+              aiBadge +
               '<span class="intel-card-source">' + esc(match.source_name || 'Unknown source') + '</span>' +
               '<span class="intel-card-dot"></span>' +
               '<span class="intel-card-date">' + esc(formatDate(match.published_at)) + '</span>' +
               ideaBanner +
             '</div>' +
             '<h3>' + esc(match.title || 'Untitled signal') + '</h3>' +
-            '<p class="intel-card-description">' + esc((match.description || '').slice(0, 260)) + '</p>' +
+            '<p class="intel-card-description">' + esc(description.slice(0, 260)) + '</p>' +
             reason +
             (chips ? '<div class="ws-chip-row">' + chips + '</div>' : '') +
           '</div>' +
@@ -372,6 +376,23 @@
     if (description) description.textContent = match.description || 'No description supplied.';
     const reason = $('intel-detail-reason');
     if (reason) reason.textContent = match.match_reason || 'No relevance explanation is available for this signal.';
+    const aiBlock = $('intel-ai-block');
+    if (aiBlock) {
+      const hasAi = Boolean(match.llm_analysis || match.llm_summary || match.llm_angle);
+      aiBlock.hidden = !hasAi;
+      const relevance = $('intel-ai-relevance');
+      if (relevance) {
+        relevance.textContent = match.llm_relevance
+          ? 'AI ' + Math.round(match.llm_relevance) + '%' + (match.llm_level ? ' · ' + labelize(match.llm_level) : '')
+          : '';
+      }
+      const analysis = $('intel-ai-analysis');
+      if (analysis) analysis.textContent = match.llm_analysis || match.llm_summary || '';
+      const angle = $('intel-ai-angle');
+      if (angle) angle.textContent = match.llm_angle ? 'Angle: ' + match.llm_angle : '';
+    }
+    const aiStatus = $('intel-ai-status');
+    if (aiStatus) aiStatus.textContent = '';
     const keywordRow = $('intel-detail-keywords');
     if (keywordRow) {
       keywordRow.innerHTML = keywords(match).map((keyword) => '<span class="ws-chip">' + esc(keyword) + '</span>').join('') || '<span class="ws-empty-copy">No matched keywords.</span>';
@@ -570,6 +591,127 @@
     }
   }
 
+  async function runAiEnrich() {
+    const button = $('intel-ai-enrich');
+    if (!button) return;
+    const original = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Enriching…';
+    try {
+      const data = await postJSON('/api/orgs/' + state.orgId + '/intelligence/enrich', { limit: 15 });
+      showToast('AI enriched ' + (data.updated || 0) + ' signals', 'success');
+      if (data.updated) setTimeout(() => window.location.reload(), 700);
+    } catch (err) {
+      showToast(err.message || 'AI enrich failed', 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = original;
+    }
+  }
+
+  function renderBrief(content) {
+    const panel = $('intel-brief-panel');
+    const body = $('intel-brief-body');
+    if (!panel || !body) return;
+    body.textContent = content;
+    panel.hidden = false;
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function runAiBrief() {
+    const button = $('intel-ai-brief');
+    if (!button) return;
+    const original = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Writing…';
+    try {
+      const data = await postJSON('/api/orgs/' + state.orgId + '/intelligence/brief', {});
+      renderBrief((data.brief || {}).content || 'No brief content returned.');
+      showToast('Market brief ready', 'success');
+    } catch (err) {
+      showToast(err.message || 'AI brief failed', 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = original;
+    }
+  }
+
+  async function suggestTopics() {
+    const button = $('intel-suggest-topics');
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const data = await postJSON('/api/orgs/' + state.orgId + '/intelligence/suggest-topics', { limit: 5 });
+      state.suggestions = data.topics || [];
+      const list = $('intel-watchlist');
+      if (!list) return;
+      const existing = qs('.intel-suggestion', list);
+      if (existing) existing.remove();
+      if (!state.suggestions.length) {
+        showToast('No new topics suggested', 'info');
+        return;
+      }
+      const wrap = document.createElement('div');
+      wrap.className = 'intel-suggestion';
+      wrap.innerHTML = '<span class="ws-eyebrow">AI suggestions</span>' +
+        state.suggestions.map((topic, index) => '' +
+          '<div class="intel-suggestion-row">' +
+            '<span class="ws-watch-copy"><strong>' + esc(topic.topic) + '</strong><small>' + esc(topic.reason || topic.category || '') + '</small></span>' +
+            '<button type="button" class="ws-btn ws-btn-ghost" data-accept-topic="' + index + '">Add</button>' +
+          '</div>').join('');
+      list.appendChild(wrap);
+      showToast('Suggested ' + state.suggestions.length + ' topics', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not suggest topics', 'error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function analyzeSelected() {
+    const match = selectedMatch();
+    const button = $('intel-analyze');
+    if (!match || !button) return;
+    const original = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Analyzing…';
+    const status = $('intel-ai-status');
+    if (status) status.textContent = '';
+    try {
+      const data = await postJSON('/api/orgs/' + state.orgId + '/intelligence/analyze', { match_ids: [match.id] });
+      const item = (data.items || [])[0];
+      if (item) {
+        match.llm_relevance = item.relevance;
+        match.llm_level = item.level;
+        match.llm_confidence = item.confidence;
+        match.llm_analysis = item.analysis;
+        match.llm_angle = item.angle;
+      }
+      renderAll();
+      showToast('AI analysis complete', 'success');
+    } catch (err) {
+      if (status) status.textContent = err.message || 'Analysis failed';
+      showToast(err.message || 'AI analysis failed', 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = original;
+    }
+  }
+
+  async function synthesizeOpportunities() {
+    const button = $('intel-synthesize');
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const data = await postJSON('/api/orgs/' + state.orgId + '/intelligence/opportunities/synthesize', { limit: 10 });
+      showToast('Synthesized ' + (data.updated || 0) + ' opportunities', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not synthesize opportunities', 'error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function bind() {
     qsa('.ws-tab').forEach((tab) => {
       tab.addEventListener('click', () => {
@@ -592,6 +734,46 @@
     if (matchBtn) matchBtn.addEventListener('click', runMatching);
     const collectBtn = $('intel-collect');
     if (collectBtn) collectBtn.addEventListener('click', collectSignals);
+    const enrichBtn = $('intel-ai-enrich');
+    if (enrichBtn) enrichBtn.addEventListener('click', runAiEnrich);
+    const briefBtn = $('intel-ai-brief');
+    if (briefBtn) briefBtn.addEventListener('click', runAiBrief);
+    const briefClose = $('intel-brief-close');
+    if (briefClose) briefClose.addEventListener('click', () => { const panel = $('intel-brief-panel'); if (panel) panel.hidden = true; });
+    const briefCopy = $('intel-brief-copy');
+    if (briefCopy) briefCopy.addEventListener('click', async () => {
+      const body = $('intel-brief-body');
+      if (!body) return;
+      try {
+        await navigator.clipboard.writeText(body.textContent || '');
+        showToast('Brief copied', 'success');
+      } catch (err) {
+        showToast('Could not copy brief', 'error');
+      }
+    });
+    const suggestBtn = $('intel-suggest-topics');
+    if (suggestBtn) suggestBtn.addEventListener('click', suggestTopics);
+    const analyzeBtn = $('intel-analyze');
+    if (analyzeBtn) analyzeBtn.addEventListener('click', analyzeSelected);
+    const synthBtn = $('intel-synthesize');
+    if (synthBtn) synthBtn.addEventListener('click', synthesizeOpportunities);
+    const watchlist = $('intel-watchlist');
+    if (watchlist) watchlist.addEventListener('click', async (event) => {
+      const accept = event.target.closest('[data-accept-topic]');
+      if (!accept) return;
+      const topic = state.suggestions[Number(accept.dataset.acceptTopic)];
+      if (!topic) return;
+      accept.disabled = true;
+      try {
+        await postJSON('/api/orgs/' + state.orgId + '/watch-topics', topic);
+        const row = accept.closest('.intel-suggestion-row');
+        if (row) row.remove();
+        showToast('Watch topic added', 'success');
+      } catch (err) {
+        accept.disabled = false;
+        showToast(err.message || 'Could not add topic', 'error');
+      }
+    });
     const feed = $('intel-feed');
     if (feed) {
       feed.addEventListener('click', (event) => {
