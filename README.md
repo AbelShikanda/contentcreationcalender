@@ -49,6 +49,17 @@ python3 app.py
 
 Then open http://127.0.0.1:5050 (default port).
 
+## Install as an app
+
+Content Calendar is installable as a PWA. When served from `localhost` or HTTPS:
+
+- Click **Install app** in the top bar (or the install banner) and accept the browser prompt.
+- **Desktop Chrome/Edge**: installs an app window and shortcut. If the dialog offers **Create desktop shortcut** or **Pin to taskbar**, tick them; otherwise right-click the installed app on the taskbar/Start menu and choose **Pin to taskbar**.
+- **Mobile**: use the browser menu's **Install app** / **Add to Home Screen** (iOS Safari: Share → Add to Home Screen).
+- **Firefox/Safari desktop**: the Install app button shows browser-specific manual steps.
+
+Browsers require HTTPS or `localhost` for automatic install prompts. Opening the app from a plain HTTP LAN IP will show manual instructions instead. The service worker caches the app shell for an offline fallback; data still requires the Flask server.
+
 ## Documentation
 
 Guides live in [`doc/`](doc/):

@@ -112,6 +112,8 @@
     if (event.key === "Escape") {
       const modal = document.getElementById("org-modal");
       if (modal && modal.style.display === "block") window.closeOrgModal();
+      const installModal = document.getElementById("pwa-install-modal");
+      if (installModal && installModal.style.display === "block") window.closeInstallHelp();
     }
     if (event.key === "Enter") {
       const modal = document.getElementById("org-modal");
@@ -156,4 +158,188 @@
       setTimeout(function () { toast.remove(); }, 250);
     }, 3200);
   };
+
+  // ---------- Installable app (PWA) ----------
+  const INSTALL_BANNER_KEY = "cc.installBannerDismissed";
+  let deferredInstallPrompt = null;
+
+  function isStandaloneApp() {
+    return (
+      window.matchMedia("(display-mode: standalone)").matches ||
+      window.matchMedia("(display-mode: minimal-ui)").matches ||
+      window.navigator.standalone === true
+    );
+  }
+
+  function installUiElements() {
+    return {
+      button: document.getElementById("pwa-install-btn"),
+      banner: document.getElementById("pwa-install-banner"),
+      modal: document.getElementById("pwa-install-modal"),
+    };
+  }
+
+  function installBannerDismissed() {
+    try {
+      return localStorage.getItem(INSTALL_BANNER_KEY) === "1";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function refreshInstallUi() {
+    const els = installUiElements();
+    if (!els.button) return;
+    if (isStandaloneApp()) {
+      body.classList.add("pwa-standalone");
+      els.button.hidden = true;
+      if (els.banner) els.banner.hidden = true;
+      return;
+    }
+    els.button.hidden = false;
+    if (els.banner) {
+      els.banner.hidden = installBannerDismissed();
+    }
+  }
+
+  function installHelpContent() {
+    const ua = navigator.userAgent.toLowerCase();
+    const isIOS = /iphone|ipad|ipod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isMac = /macintosh|mac os x/.test(ua) && !isIOS;
+    const isAndroid = /android/.test(ua);
+    if (isIOS) {
+      return {
+        lead: "Add Content Calendar to your Home Screen:",
+        steps: [
+          "Open this page in Safari.",
+          "Tap the Share button, then choose “Add to Home Screen”.",
+          "Tap Add — the app opens full screen from the new icon.",
+        ],
+      };
+    }
+    if (isAndroid) {
+      return {
+        lead: "Install Content Calendar on your device:",
+        steps: [
+          "Open the browser menu (⋮).",
+          "Choose “Install app” or “Add to Home screen”.",
+          "Confirm — the shortcut is added to your home screen and app drawer.",
+        ],
+      };
+    }
+    if (isMac) {
+      return {
+        lead: "Install Content Calendar on your Mac:",
+        steps: [
+          "Safari: choose File → Add to Dock.",
+          "Chrome or Edge: click the install icon in the address bar, or open the menu and choose Install Content Calendar.",
+          "To pin it to the Dock, right-click the installed app in the Dock and choose Options → Keep in Dock.",
+        ],
+      };
+    }
+    return {
+      lead: "Install Content Calendar on your desktop:",
+      steps: [
+        "Chrome or Edge: click the install icon in the address bar, or open the browser menu → Install Content Calendar (Apps → Install this site as an app).",
+        "Windows: the install dialog can create a desktop shortcut — tick “Pin to taskbar” or “Create desktop shortcut” if those options are shown.",
+        "If the taskbar option wasn't offered, right-click the installed app on the taskbar or in the Start menu → Pin to taskbar.",
+        "Linux: the installed app appears in your applications menu, where you can add it to the dock/taskbar.",
+      ],
+    };
+  }
+
+  function openInstallHelp() {
+    const els = installUiElements();
+    if (!els.modal) return;
+    const content = installHelpContent();
+    const lead = document.getElementById("pwa-install-lead");
+    const steps = document.getElementById("pwa-install-steps");
+    const note = document.getElementById("pwa-install-note");
+    const nativeBtn = document.getElementById("pwa-install-native-btn");
+    if (lead) lead.textContent = content.lead;
+    if (steps) {
+      steps.textContent = "";
+      content.steps.forEach(function (step) {
+        const li = document.createElement("li");
+        li.textContent = step;
+        steps.appendChild(li);
+      });
+    }
+    if (note) {
+      const localHost = ["localhost", "127.0.0.1", "::1"].indexOf(location.hostname) !== -1;
+      if (!window.isSecureContext && !localHost) {
+        note.textContent = "Automatic install needs HTTPS or localhost. On a LAN address, open the app via localhost or serve it over HTTPS to enable the install prompt.";
+      } else {
+        note.textContent = "Your browser controls the install dialog and shortcut placement; the app will ask before creating one.";
+      }
+    }
+    if (nativeBtn) nativeBtn.hidden = !deferredInstallPrompt;
+    els.modal.style.display = "block";
+  }
+
+  window.closeInstallHelp = function () {
+    const els = installUiElements();
+    if (els.modal) els.modal.style.display = "none";
+  };
+
+  window.dismissInstallBanner = function () {
+    const els = installUiElements();
+    try {
+      localStorage.setItem(INSTALL_BANNER_KEY, "1");
+    } catch (e) {
+      // Ignore storage failures; hide for this session.
+    }
+    if (els.banner) els.banner.hidden = true;
+  };
+
+  window.promptInstallApp = function () {
+    if (deferredInstallPrompt) {
+      const promptEvent = deferredInstallPrompt;
+      deferredInstallPrompt = null;
+      const nativeBtn = document.getElementById("pwa-install-native-btn");
+      if (nativeBtn) nativeBtn.hidden = true;
+      promptEvent.prompt();
+      promptEvent.userChoice
+        .then(function (choice) {
+          if (choice && choice.outcome === "accepted") {
+            window.closeInstallHelp();
+            refreshInstallUi();
+            if (window.showToast) window.showToast("Installation requested — check your desktop or app list.");
+          }
+        })
+        .catch(function () {});
+      return;
+    }
+    openInstallHelp();
+  };
+
+  window.addEventListener("beforeinstallprompt", function (event) {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    refreshInstallUi();
+  });
+
+  window.addEventListener("appinstalled", function () {
+    deferredInstallPrompt = null;
+    try {
+      localStorage.removeItem(INSTALL_BANNER_KEY);
+    } catch (e) {
+      // Ignore storage failures.
+    }
+    window.closeInstallHelp();
+    refreshInstallUi();
+    if (window.showToast) window.showToast("Content Calendar installed.");
+  });
+
+  refreshInstallUi();
+  const standaloneQuery = window.matchMedia("(display-mode: standalone)");
+  if (standaloneQuery && standaloneQuery.addEventListener) {
+    standaloneQuery.addEventListener("change", refreshInstallUi);
+  }
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("/sw.js").catch(function () {});
+    });
+  }
 })();

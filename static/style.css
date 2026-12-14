@@ -6061,3 +6061,78 @@ body.day-drawer-open, body.platform-drawer-open { overflow: hidden; }
 .intel-suggestion-row { display: flex; align-items: center; gap: 0.5rem; justify-content: space-between; }
 .intel-suggestion-row .ws-watch-copy { min-width: 0; }
 .intel-suggestion-row .ws-watch-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- Installable app (PWA) ---------- */
+.install-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 32px;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid rgba(129, 140, 248, 0.45);
+  border-radius: 8px;
+  background: rgba(129, 140, 248, 0.16);
+  color: #c7d2fe;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.install-btn svg { width: 15px; height: 15px; flex: 0 0 15px; }
+.install-btn:hover { background: rgba(129, 140, 248, 0.26); color: #e0e7ff; }
+.install-btn[hidden],
+.install-banner[hidden],
+body.pwa-standalone .install-btn,
+body.pwa-standalone .install-banner { display: none !important; }
+
+.install-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin: 0.75rem 1.5rem 0;
+  padding: 0.7rem 0.9rem;
+  background: linear-gradient(90deg, rgba(129, 140, 248, 0.16), rgba(56, 189, 248, 0.08));
+  border: 1px solid rgba(129, 140, 248, 0.3);
+  border-radius: 10px;
+}
+.install-banner-copy { display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.8rem; min-width: 0; }
+.install-banner-copy strong { font-size: 0.86rem; color: var(--text); }
+.install-banner-copy span { color: var(--text-2); }
+.install-banner-actions { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+.install-banner-primary {
+  background: var(--accent) !important;
+  color: #090b10 !important;
+  font-weight: 700;
+}
+.install-banner-primary:hover { background: #9aa3fb !important; }
+.install-banner-dismiss {
+  background: transparent !important;
+  border: 1px solid var(--border) !important;
+  color: var(--text-2) !important;
+}
+.install-banner-dismiss:hover { color: var(--text) !important; border-color: #38445a !important; }
+
+.pwa-install-panel { top: 14vh; max-height: 72vh; }
+.pwa-install-steps {
+  margin: 0.75rem 0 0;
+  padding-left: 1.25rem;
+  color: var(--text-2);
+  font-size: 0.86rem;
+  display: grid;
+  gap: 0.45rem;
+}
+.pwa-install-steps li { padding-left: 0.15rem; }
+#pwa-install-note { margin-top: 0.85rem; }
+
+@media (max-width: 960px) {
+  .install-banner { margin: 0.75rem 1rem 0; }
+}
+@media (max-width: 560px) {
+  .install-btn { width: 34px; padding: 0; }
+  .install-btn span { display: none; }
+  .pwa-install-panel { top: 8vh; max-height: 82vh; }
+}

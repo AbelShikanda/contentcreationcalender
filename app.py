@@ -11,7 +11,7 @@ import secrets
 import socket
 from calendar import month_name, monthcalendar
 from datetime import date, datetime, timedelta
-from flask import Flask, Response, render_template, request, jsonify, redirect, url_for, g, session, send_file
+from flask import Flask, Response, render_template, request, jsonify, redirect, url_for, g, session, send_file, send_from_directory
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
@@ -1042,6 +1042,29 @@ def before_request():
 def index():
     org_id = get_current_org_id()
     return redirect(url_for("dashboard", org_id=org_id))
+
+
+@app.route("/manifest.webmanifest")
+def web_manifest():
+    response = send_from_directory(
+        os.path.join(BASE_DIR, "static"),
+        "manifest.webmanifest",
+        mimetype="application/manifest+json",
+    )
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.route("/sw.js")
+def service_worker():
+    response = send_from_directory(
+        os.path.join(BASE_DIR, "static"),
+        "sw.js",
+        mimetype="application/javascript",
+    )
+    response.headers["Service-Worker-Allowed"] = "/"
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 def _pretty_timestamp(value):
