@@ -62,9 +62,21 @@ a:hover { text-decoration: underline; }
 }
 .brand-text { font-size: 1rem; }
 
-.site-nav { display: flex; gap: 1.25rem; font-size: 0.9rem; }
+.site-nav { display: flex; align-items: center; gap: 1.25rem; font-size: 0.9rem; }
 .site-nav a { color: var(--muted); }
 .site-nav a:hover { color: var(--text); text-decoration: none; }
+
+.version-pill {
+  padding: 0.2rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: #c7cbff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
 
 main { max-width: var(--max); margin: 0 auto; padding: 0 1.25rem; }
 

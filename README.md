@@ -1,5 +1,7 @@
 # Content Calendar
 
+[![Latest release](https://img.shields.io/github/v/release/AbelShikanda/contentcreationcalender)](https://github.com/AbelShikanda/contentcreationcalender/releases)
+
 A content operations dashboard for planning, scheduling, and repurposing content
 across every platform. One core idea becomes a full day of platform-native
 touchpoints — managed from a single workspace.
@@ -26,6 +28,15 @@ touchpoints — managed from a single workspace.
 The `site/` directory contains the static showcase deployed to GitHub Pages. Any
 push to `main` triggers `.github/workflows/pages.yml`, which republishes the site
 automatically.
+
+The same workflow also versions the project from conventional commit messages:
+
+- `fix:` → patch (e.g. `v1.0.1`)
+- `feat:` → minor (e.g. `v1.1.0`)
+- `BREAKING CHANGE:` / `feat!:` → major (e.g. `v2.0.0`)
+
+Each release is tagged and published as a GitHub release, and the deployed
+showcase displays the current version in its header and footer.
 
 ## Run locally
 
