@@ -63,6 +63,15 @@ Content Calendar is installable as a PWA. When served from `localhost` or HTTPS:
 
 Browsers require HTTPS or `localhost` for automatic install prompts. Opening the app from a plain HTTP LAN IP will show manual instructions instead. The service worker caches the app shell for an offline fallback; data still requires the Flask server.
 
+## Updates
+
+Open **Settings → Updates** to see the installed version, check GitHub Releases for a
+newer version, and install it only when you click **Update now**. When a newer release
+is available, an update pill appears in the top bar and a one-time notification is shown.
+
+Updates preserve `content.db`, `uploads/`, and `.secret_key`. Restart the app after
+installing an update so the new server code is loaded.
+
 ## Documentation
 
 Guides live in [`doc/`](doc/):

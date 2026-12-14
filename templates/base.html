@@ -108,6 +108,10 @@
         <span class="page-sub">{{ current_org.name if current_org else '' }}</span>
       </div>
       <div class="topbar-actions">
+        <a class="update-pill" id="update-available-link" href="{{ url_for('settings_page', org_id=org_id) }}#updates" hidden>
+          <span class="update-pill-dot" aria-hidden="true"></span>
+          <span id="update-available-text">Update available</span>
+        </a>
         <button class="install-btn" id="pwa-install-btn" type="button" onclick="promptInstallApp()" hidden>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
           <span>Install app</span>

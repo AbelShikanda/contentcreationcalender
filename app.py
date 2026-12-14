@@ -8,7 +8,13 @@ import ipaddress
 import logging
 import re
 import secrets
+import shutil
 import socket
+import subprocess
+import tarfile
+import tempfile
+import time
+import zipfile
 from calendar import month_name, monthcalendar
 from datetime import date, datetime, timedelta
 from flask import Flask, Response, render_template, request, jsonify, redirect, url_for, g, session, send_file, send_from_directory
@@ -6964,7 +6970,272 @@ def settings_page(org_id):
         pillars=pillars,
         recent_activity=recent_activity,
         server_timezone=server_timezone,
+        app_version=_read_local_version(),
     )
+
+
+# ---------- Application updates ----------
+
+UPDATE_REPO = "AbelShikanda/contentcreationcalender"
+UPDATE_API_BASE = "https://api.github.com"
+UPDATE_CACHE_TTL = 6 * 60 * 60
+APP_VERSION_FILE = os.path.join(BASE_DIR, ".app_version")
+_UPDATE_CACHE = {"timestamp": 0.0, "checked_at": None, "release": None}
+UPDATE_PRESERVED_NAMES = {
+    ".git",
+    ".env",
+    ".secret_key",
+    ".app_version",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    "content.db",
+    "content.db-wal",
+    "content.db-shm",
+    "uploads",
+}
+
+
+def _normalize_version(value):
+    text = str(value or "").strip()
+    if text[:1] in ("v", "V"):
+        text = text[1:]
+    match = re.match(r"(\d+(?:\.\d+){0,2})", text)
+    if match:
+        parts = match.group(1).split(".")
+        while len(parts) < 3:
+            parts.append("0")
+        return ".".join(parts[:3])
+    return text or "0.0.0"
+
+
+def _version_key(value):
+    normalized = _normalize_version(value)
+    parts = []
+    for piece in normalized.split(".")[:3]:
+        match = re.match(r"\d+", piece)
+        parts.append(int(match.group(0)) if match else 0)
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def _read_local_version():
+    env_version = os.environ.get("CONTENT_APP_VERSION")
+    if env_version:
+        return _normalize_version(env_version)
+    try:
+        with open(APP_VERSION_FILE, "r", encoding="utf-8") as handle:
+            stored = handle.read().strip()
+        if stored:
+            return _normalize_version(stored)
+    except OSError:
+        pass
+    try:
+        described = subprocess.check_output(
+            ["git", "-C", BASE_DIR, "describe", "--tags", "--abbrev=0"],
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            text=True,
+        ).strip()
+        if described:
+            return _normalize_version(described)
+    except Exception:
+        pass
+    return "0.0.0"
+
+
+def _update_repo():
+    return os.environ.get("CONTENT_UPDATE_REPO") or UPDATE_REPO
+
+
+def _update_api_base():
+    return (os.environ.get("CONTENT_UPDATE_API_BASE") or UPDATE_API_BASE).rstrip("/")
+
+
+def _fetch_latest_release():
+    import requests
+
+    url = f"{_update_api_base()}/repos/{_update_repo()}/releases/latest"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "ContentCalendar-Updater",
+    }
+    try:
+        response = requests.get(url, headers=headers, timeout=8)
+    except requests.RequestException as exc:
+        raise RuntimeError("Could not reach the update server.") from exc
+    if response.status_code == 404:
+        raise RuntimeError("No published releases were found for this repository yet.")
+    if response.status_code == 403:
+        raise RuntimeError("GitHub rate limit reached. Try again later.")
+    if not response.ok:
+        raise RuntimeError(f"Update check failed (HTTP {response.status_code}).")
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise RuntimeError("Update server returned an invalid response.") from exc
+    tag = str(payload.get("tag_name") or payload.get("name") or "").strip()
+    if not tag:
+        raise RuntimeError("Latest release is missing a version tag.")
+    return {
+        "tag": tag,
+        "version": _normalize_version(tag),
+        "name": payload.get("name") or tag,
+        "html_url": payload.get("html_url"),
+        "body": payload.get("body") or "",
+        "published_at": payload.get("published_at"),
+        "prerelease": bool(payload.get("prerelease")),
+        "tarball_url": payload.get("tarball_url"),
+        "zipball_url": payload.get("zipball_url"),
+    }
+
+
+def _update_status(force=False):
+    now = time.time()
+    cached = _UPDATE_CACHE.get("release")
+    if not force and cached and (now - float(_UPDATE_CACHE.get("timestamp") or 0)) < UPDATE_CACHE_TTL:
+        release = dict(cached)
+        checked_at = _UPDATE_CACHE.get("checked_at")
+    else:
+        release = _fetch_latest_release()
+        checked_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        _UPDATE_CACHE["timestamp"] = now
+        _UPDATE_CACHE["checked_at"] = checked_at
+        _UPDATE_CACHE["release"] = dict(release)
+    current_version = _read_local_version()
+    latest_version = release["version"]
+    return {
+        "current_version": current_version,
+        "latest_version": latest_version,
+        "latest_tag": release.get("tag"),
+        "update_available": _version_key(latest_version) > _version_key(current_version),
+        "release_name": release.get("name"),
+        "release_url": release.get("html_url"),
+        "release_notes": release.get("body") or "",
+        "published_at": release.get("published_at"),
+        "checked_at": checked_at,
+        "repo": _update_repo(),
+    }
+
+
+def _download_release_archive(download_url, destination):
+    import requests
+
+    headers = {
+        "Accept": "application/octet-stream",
+        "User-Agent": "ContentCalendar-Updater",
+    }
+    try:
+        with requests.get(download_url, headers=headers, timeout=60, stream=True, allow_redirects=True) as response:
+            response.raise_for_status()
+            with open(destination, "wb") as handle:
+                for chunk in response.iter_content(chunk_size=65536):
+                    if chunk:
+                        handle.write(chunk)
+    except requests.RequestException as exc:
+        raise RuntimeError("Could not download the release archive.") from exc
+
+
+def _extract_release_archive(archive_path, extract_dir):
+    if zipfile.is_zipfile(archive_path):
+        with zipfile.ZipFile(archive_path) as archive:
+            root = os.path.realpath(extract_dir)
+            for member in archive.infolist():
+                target = os.path.realpath(os.path.join(extract_dir, member.filename))
+                if target != root and not target.startswith(root + os.sep):
+                    raise RuntimeError("Release archive contains an unsafe path.")
+            archive.extractall(extract_dir)
+        return
+    with tarfile.open(archive_path, "r:*") as archive:
+        try:
+            archive.extractall(extract_dir, filter="data")
+        except TypeError:
+            archive.extractall(extract_dir)
+
+
+def _apply_release_archive(archive_path, target_dir=None):
+    target = os.path.abspath(target_dir or BASE_DIR)
+    with tempfile.TemporaryDirectory(prefix="cc-update-") as extract_dir:
+        _extract_release_archive(archive_path, extract_dir)
+        entries = [os.path.join(extract_dir, name) for name in os.listdir(extract_dir)]
+        directories = [entry for entry in entries if os.path.isdir(entry)]
+        source_root = directories[0] if len(entries) == 1 and len(directories) == 1 else extract_dir
+
+        def ignore(_directory, names):
+            ignored = set()
+            for name in names:
+                if name in UPDATE_PRESERVED_NAMES or name.startswith("content.db"):
+                    ignored.add(name)
+            return ignored
+
+        shutil.copytree(
+            source_root,
+            target,
+            dirs_exist_ok=True,
+            ignore=ignore,
+            copy_function=shutil.copy2,
+        )
+
+
+@app.route("/api/updates/check")
+def api_updates_check():
+    force = (request.args.get("force") or "").lower() in ("1", "true", "yes")
+    try:
+        payload = _update_status(force=force)
+    except Exception as exc:
+        response = jsonify({
+            "error": str(exc) or "Unable to check for updates.",
+            "current_version": _read_local_version(),
+        })
+        response.status_code = 502
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    response = jsonify(payload)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/api/updates/apply", methods=["POST"])
+def api_updates_apply():
+    current_version = _read_local_version()
+    try:
+        release = _fetch_latest_release()
+    except Exception as exc:
+        return jsonify({"error": str(exc) or "Unable to check for updates."}), 502
+    latest_version = release["version"]
+    if not (_version_key(latest_version) > _version_key(current_version)):
+        return jsonify({
+            "error": "You are already running the latest version.",
+            "current_version": current_version,
+            "latest_version": latest_version,
+            "update_available": False,
+        }), 409
+    download_url = release.get("tarball_url") or release.get("zipball_url")
+    if not download_url:
+        return jsonify({"error": "Release archive is not available for this release."}), 502
+    try:
+        with tempfile.TemporaryDirectory(prefix="cc-update-download-") as download_dir:
+            archive_path = os.path.join(download_dir, "release-archive")
+            _download_release_archive(download_url, archive_path)
+            _apply_release_archive(archive_path)
+        with open(APP_VERSION_FILE, "w", encoding="utf-8") as handle:
+            handle.write(f"{latest_version}\n")
+        _UPDATE_CACHE["timestamp"] = 0.0
+        _UPDATE_CACHE["release"] = None
+        _UPDATE_CACHE["checked_at"] = None
+    except Exception as exc:
+        return jsonify({"error": str(exc) or "Update could not be installed."}), 500
+    return jsonify({
+        "ok": True,
+        "updated": True,
+        "previous_version": current_version,
+        "version": latest_version,
+        "latest_version": latest_version,
+        "restart_required": True,
+        "message": f"Updated to v{latest_version}. Restart Content Calendar to load the new version.",
+    })
 
 
 @app.route("/api/health")

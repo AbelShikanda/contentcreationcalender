@@ -4,6 +4,7 @@ __pycache__/
 venv/
 .env
 .secret_key
+.app_version
 content.db
 content.db-wal
 content.db-shm

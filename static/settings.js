@@ -10,6 +10,7 @@
   let activeSection = 'profile';
   let currentOrgName = window.SETTINGS_ORG_NAME || '';
   let editingPillarId = null;
+  let updatesCheck = null;
 
   const help = {
     profile: {
@@ -39,6 +40,10 @@
     security: {
       title: 'Security & data',
       copy: 'Understand the workspace access model, storage footprint and organization data controls.',
+    },
+    updates: {
+      title: 'Application updates',
+      copy: 'Check whether a newer release is available and install it only when you choose. Your workspace data is preserved.',
     },
     activity: {
       title: 'Activity',
@@ -327,6 +332,7 @@
     if (copy) copy.textContent = meta.copy;
     if (window.location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
     showSavebar();
+    if (name === 'updates' && typeof updatesCheck === 'function') updatesCheck();
   }
 
   function updateBrandPreview() {
@@ -527,6 +533,147 @@
     });
   }
 
+  function bindUpdates() {
+    const section = document.querySelector('[data-settings-section="updates"]');
+    if (!section) return;
+    const checkBtn = section.querySelector('[data-updates-check]');
+    const applyBtn = section.querySelector('[data-updates-apply]');
+    const statusBadge = document.getElementById('settings-update-status-badge');
+    const currentEl = document.getElementById('settings-current-version');
+    const latestEl = document.getElementById('settings-latest-version');
+    const checkedEl = document.getElementById('settings-update-checked');
+    const messageEl = document.getElementById('settings-update-message');
+    const notesEl = document.getElementById('settings-update-notes');
+    const notesBody = document.getElementById('settings-update-notes-body');
+    const releaseLink = section.querySelector('[data-updates-release-link]');
+    const restartEl = document.getElementById('settings-update-restart');
+    const pill = document.getElementById('update-available-link');
+    let latestStatus = null;
+    let loaded = false;
+
+    function setBadge(text, level) {
+      if (!statusBadge) return;
+      statusBadge.textContent = text;
+      statusBadge.className = 'ws-status ' + (level || 'level-muted');
+    }
+
+    function formatChecked(value) {
+      if (!value) return 'Never';
+      const parsed = new Date(value);
+      if (Number.isNaN(parsed.getTime())) return value;
+      return parsed.toLocaleString();
+    }
+
+    function setUpdateBadges(visible) {
+      document.querySelectorAll('[data-update-badge]').forEach((el) => { el.hidden = !visible; });
+      if (pill) pill.hidden = !visible;
+    }
+
+    function renderStatus(data) {
+      latestStatus = data;
+      if (currentEl) currentEl.textContent = 'v' + (data.current_version || '0.0.0');
+      if (latestEl) latestEl.textContent = data.latest_version ? 'v' + data.latest_version : '—';
+      if (checkedEl) checkedEl.textContent = formatChecked(data.checked_at);
+      if (releaseLink && data.release_url) releaseLink.href = data.release_url;
+      if (notesEl && notesBody) {
+        if (data.release_notes) {
+          notesEl.hidden = false;
+          notesBody.textContent = data.release_notes;
+        } else {
+          notesEl.hidden = true;
+          notesBody.textContent = '';
+        }
+      }
+      if (data.update_available) {
+        setBadge('Update available', 'level-medium');
+        if (messageEl) {
+          messageEl.textContent = 'Version ' + data.latest_version + ' is available. Install it whenever you are ready — nothing updates automatically.';
+        }
+        if (applyBtn) {
+          applyBtn.hidden = false;
+          applyBtn.disabled = false;
+          applyBtn.textContent = 'Update to v' + data.latest_version;
+        }
+        if (restartEl) restartEl.hidden = true;
+        setUpdateBadges(true);
+      } else {
+        setBadge('Up to date', 'level-green');
+        if (messageEl) messageEl.textContent = 'You are running the latest available version.';
+        if (applyBtn) applyBtn.hidden = true;
+        if (restartEl) restartEl.hidden = true;
+        setUpdateBadges(false);
+      }
+    }
+
+    async function checkUpdates(force, silent) {
+      if (checkBtn) {
+        checkBtn.disabled = true;
+        checkBtn.textContent = 'Checking…';
+      }
+      setBadge('Checking…', 'level-muted');
+      try {
+        const data = await api('/api/updates/check' + (force ? '?force=1' : ''), 'GET');
+        loaded = true;
+        renderStatus(data);
+        if (!silent) toast(data.update_available ? 'Update v' + data.latest_version + ' is available.' : 'You are up to date.');
+      } catch (error) {
+        setBadge('Check failed', 'level-high');
+        if (messageEl) messageEl.textContent = error.message || 'Could not check for updates.';
+        if (!silent) toast(error.message || 'Could not check for updates.', 'error');
+      } finally {
+        if (checkBtn) {
+          checkBtn.disabled = false;
+          checkBtn.textContent = 'Check for updates';
+        }
+      }
+    }
+
+    if (checkBtn) checkBtn.addEventListener('click', () => checkUpdates(true, false));
+
+    if (applyBtn) applyBtn.addEventListener('click', async () => {
+      if (!latestStatus || !latestStatus.update_available) return;
+      const version = latestStatus.latest_version;
+      const confirmed = confirm(
+        'Download and install Content Calendar v' + version + '? ' +
+        'Your database, uploads and secret key will be preserved. ' +
+        'You will need to restart the app afterwards.'
+      );
+      if (!confirmed) return;
+      applyBtn.disabled = true;
+      applyBtn.textContent = 'Updating…';
+      if (restartEl) restartEl.hidden = true;
+      try {
+        const result = await api('/api/updates/apply', 'POST');
+        latestStatus = Object.assign({}, latestStatus, {
+          current_version: result.version || version,
+          latest_version: result.version || version,
+          update_available: false,
+        });
+        if (currentEl) currentEl.textContent = 'v' + (result.version || version);
+        if (latestEl) latestEl.textContent = 'v' + (result.version || version);
+        setBadge('Update installed', 'level-medium');
+        if (messageEl) messageEl.textContent = result.message || ('Updated to v' + (result.version || version) + '. Restart the app to finish.');
+        if (applyBtn) applyBtn.hidden = true;
+        if (restartEl) {
+          restartEl.hidden = false;
+          restartEl.textContent = result.message || ('Updated to v' + (result.version || version) + '. Restart Content Calendar to load the new version.');
+        }
+        setUpdateBadges(false);
+        toast('Update installed — restart the app to finish.');
+      } catch (error) {
+        setBadge('Update failed', 'level-high');
+        if (messageEl) messageEl.textContent = error.message || 'Update could not be installed.';
+        toast(error.message || 'Update could not be installed.', 'error');
+        applyBtn.disabled = false;
+        applyBtn.textContent = 'Update to v' + version;
+      }
+    });
+
+    updatesCheck = () => {
+      if (!loaded) checkUpdates(false, true);
+    };
+  }
+
   function bind() {
     forms.forEach((form) => initial.set(form, captureKey(form)));
     navLinks.forEach((link) => link.addEventListener('click', () => setSection(link.dataset.settingsTarget)));
@@ -576,6 +723,7 @@
     bindColorControls();
     bindPillars();
     bindLlm();
+    bindUpdates();
     updateBrandPreview();
     const initialSection = (location.hash || '').replace('#', '');
     setSection(help[initialSection] ? initialSection : 'profile', true);

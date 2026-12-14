@@ -337,6 +337,51 @@
     standaloneQuery.addEventListener("change", refreshInstallUi);
   }
 
+  // ---------- Application update notification ----------
+  async function checkForAppUpdate() {
+    const link = document.getElementById("update-available-link");
+    if (!link || typeof fetch !== "function") return;
+    try {
+      const response = await fetch("/api/updates/check", {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (!data || !data.update_available) {
+        link.hidden = true;
+        document.querySelectorAll("[data-update-badge]").forEach(function (el) { el.hidden = true; });
+        return;
+      }
+      const label = document.getElementById("update-available-text");
+      if (label) label.textContent = "Update v" + data.latest_version;
+      link.hidden = false;
+      link.title = "Version " + data.latest_version + " is available — open Settings → Updates";
+      document.querySelectorAll("[data-update-badge]").forEach(function (el) { el.hidden = false; });
+      try {
+        const notifiedKey = "cc.updateNotified";
+        if (localStorage.getItem(notifiedKey) !== data.latest_version) {
+          localStorage.setItem(notifiedKey, data.latest_version);
+          if (window.showToast) {
+            window.showToast(
+              "Update available: v" + data.latest_version + " — review it in Settings → Updates.",
+              "success"
+            );
+          }
+        }
+      } catch (e) {
+        // Notification dedupe storage is optional.
+      }
+    } catch (e) {
+      // Update checks are non-blocking; ignore offline/server errors.
+    }
+  }
+
+  window.checkForAppUpdate = checkForAppUpdate;
+  window.addEventListener("load", function () {
+    setTimeout(checkForAppUpdate, 900);
+  });
+
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () {
       navigator.serviceWorker.register("/sw.js").catch(function () {});

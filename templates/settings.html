@@ -66,6 +66,11 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 7v5c0 5 3.5 8 8 9 4.5-1 8-4 8-9V7Z"/><path d="m9 12 2 2 4-4"/></svg>
           Security &amp; data
         </button>
+        <button type="button" class="settings-nav-link" data-settings-target="updates">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+          Updates
+          <span class="settings-nav-badge" data-update-badge hidden>New</span>
+        </button>
         <button type="button" class="settings-nav-link" data-settings-target="activity">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4Z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
           Activity
@@ -385,6 +390,38 @@
           <div class="settings-card-head"><div><span class="ws-eyebrow">Danger zone</span><h3>Delete organization</h3></div></div>
           <p class="settings-note">Permanently remove this organization, its content records, knowledge base and uploaded files. This action cannot be undone.</p>
           <button type="button" class="ws-btn ws-btn-danger-ghost" id="settings-delete-org">Delete this organization</button>
+        </section>
+      </section>
+
+      <section class="settings-section" data-settings-section="updates" hidden>
+        <div class="settings-section-head">
+          <span class="ws-eyebrow">System</span>
+          <h2>Application updates</h2>
+          <p>Check for new releases and install them only when you choose. Nothing updates automatically.</p>
+        </div>
+        <section class="settings-card">
+          <div class="settings-card-head">
+            <div><span class="ws-eyebrow">Version</span><h3>Content Calendar updates</h3></div>
+            <span class="ws-status level-muted" id="settings-update-status-badge">Not checked</span>
+          </div>
+          <div class="settings-context-summary">
+            <div><span>Current version</span><strong id="settings-current-version">v{{ app_version }}</strong></div>
+            <div><span>Latest version</span><strong id="settings-latest-version">—</strong></div>
+            <div><span>Last checked</span><strong id="settings-update-checked">Never</strong></div>
+            <div><span>Update mode</span><strong>Manual (you choose)</strong></div>
+          </div>
+          <p class="settings-note" id="settings-update-message">Check for a new release to see whether an update is available. Your database, uploads and secret key are preserved when you update.</p>
+          <div class="settings-update-notes" id="settings-update-notes" hidden>
+            <span class="ws-eyebrow">Release notes</span>
+            <pre id="settings-update-notes-body"></pre>
+          </div>
+          <p class="settings-note settings-update-restart" id="settings-update-restart" hidden></p>
+          <div class="settings-actions-row">
+            <button type="button" class="ws-btn ws-btn-ghost" id="settings-check-updates" data-updates-check>Check for updates</button>
+            <button type="button" class="ws-btn ws-btn-primary" id="settings-apply-update" data-updates-apply hidden>Update now</button>
+            <a class="ws-btn ws-btn-ghost" id="settings-update-release-link" data-updates-release-link href="https://github.com/AbelShikanda/contentcreationcalender/releases" target="_blank" rel="noopener">Release notes</a>
+          </div>
+          <p class="settings-note">After an update is installed, close and reopen the app (or restart the server) to load the new version.</p>
         </section>
       </section>
 

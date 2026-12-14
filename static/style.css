@@ -6136,3 +6136,70 @@ body.pwa-standalone .install-banner { display: none !important; }
   .install-btn span { display: none; }
   .pwa-install-panel { top: 8vh; max-height: 82vh; }
 }
+
+/* ---------- Application update notifications ---------- */
+.update-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 30px;
+  padding: 0.3rem 0.62rem;
+  border: 1px solid rgba(251, 191, 36, 0.34);
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.12);
+  color: #fde68a;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.update-pill:hover { background: rgba(251, 191, 36, 0.2); color: #fef3c7; text-decoration: none; }
+.update-pill[hidden] { display: none !important; }
+.update-pill-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.18);
+}
+
+.settings-nav-badge {
+  margin-left: auto;
+  padding: 0.1rem 0.34rem;
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+  font-size: 0.48rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.settings-nav-badge[hidden] { display: none !important; }
+.ws-btn[hidden] { display: none !important; }
+
+.settings-update-notes {
+  margin-top: 0.6rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--ws-line);
+  border-radius: 10px;
+  background: rgba(7, 10, 16, 0.35);
+}
+.settings-update-notes pre {
+  margin: 0.35rem 0 0;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #aab4c4;
+  font: inherit;
+  font-size: 0.6rem;
+  line-height: 1.55;
+}
+.settings-update-restart { color: #ffd98c !important; }
+
+@media (max-width: 560px) {
+  .update-pill { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+}
