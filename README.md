@@ -49,6 +49,9 @@ python3 app.py
 
 Then open http://127.0.0.1:5050 (default port).
 
+On the desktop, `./launch_content_calendar.sh` starts the server if needed and opens the
+dashboard in a standalone app window (pass `--browser` to open a normal browser tab).
+
 ## Install as an app
 
 Content Calendar is installable as a PWA. When served from `localhost` or HTTPS:
