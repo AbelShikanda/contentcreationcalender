@@ -6203,3 +6203,46 @@ body.pwa-standalone .install-banner { display: none !important; }
 @media (max-width: 560px) {
   .update-pill { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* ============================================================
+   Task performance drawer
+   ============================================================ */
+.perf-report-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0 0.35rem; }
+.perf-sync-note { margin: 0.25rem 0 0.6rem; color: #7c8aa0; font-size: 0.72rem; line-height: 1.5; }
+.perf-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 0.4rem; }
+.perf-card { padding: 0.45rem 0.55rem; border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 8px; background: rgba(9, 13, 21, 0.42); }
+.perf-card span { display: block; color: #6f7c91; font-size: 0.58rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+.perf-card strong { display: block; margin-top: 0.12rem; color: #d6e0ec; font-size: 0.88rem; }
+.perf-targets { display: flex; flex-direction: column; gap: 0.45rem; margin-top: 0.55rem; }
+.perf-target-head { display: flex; justify-content: space-between; gap: 0.5rem; color: #93a1b5; font-size: 0.68rem; }
+.perf-target-head strong { color: #c8d2e0; font-weight: 600; }
+.perf-bar { height: 6px; margin-top: 0.22rem; border-radius: 999px; background: rgba(148, 163, 184, 0.16); overflow: hidden; }
+.perf-bar span { display: block; height: 6px; border-radius: 999px; background: linear-gradient(90deg, #6f7dff, #3fd6e8); }
+.perf-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem 0.6rem; }
+.perf-entry-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.perf-grid-wide { grid-column: 1 / -1; }
+.perf-form-grid .editor-label { display: flex; flex-direction: column; gap: 0.22rem; color: #8896aa; font-size: 0.62rem; font-weight: 600; }
+.perf-form-grid .editor-label small { color: #647187; font-weight: 400; }
+.perf-check { display: inline-flex; align-items: center; gap: 0.35rem; color: #93a1b5; font-size: 0.68rem; }
+.perf-history { display: flex; flex-direction: column; gap: 0.35rem; }
+.perf-history-row { padding: 0.45rem 0.55rem; border: 1px solid rgba(148, 163, 184, 0.12); border-radius: 8px; background: rgba(9, 13, 21, 0.32); }
+.perf-history-main { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; color: #8a98ac; font-size: 0.64rem; }
+.perf-history-main strong { color: #cfd9e5; font-size: 0.68rem; }
+.perf-history-note { display: block; margin-top: 0.2rem; color: #6f7c91; font-size: 0.62rem; }
+.perf-history-actions { display: flex; gap: 0.45rem; margin-top: 0.25rem; }
+.perf-source-chip { display: inline-block; padding: 0.05rem 0.35rem; border-radius: 4px; font-size: 0.54rem; font-weight: 700; text-transform: uppercase; }
+.perf-source-chip.is-manual { background: rgba(248, 196, 92, 0.12); color: #d8b97a; }
+.perf-source-chip.is-api { background: rgba(94, 216, 247, 0.12); color: #86d8ee; }
+.perf-danger { color: #f0a3a3 !important; }
+.perf-upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.perf-upload-row input[type="file"] { color: #93a1b5; font-size: 0.68rem; max-width: 100%; }
+.perf-upload-row .editor-input { flex: 1 1 180px; }
+.perf-upload-error { margin: 0.3rem 0 0; color: #f0a3a3; font-size: 0.65rem; min-height: 0.8rem; }
+.perf-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.5rem; margin-top: 0.5rem; }
+.perf-image-card { margin: 0; padding: 0.45rem; border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 8px; background: rgba(9, 13, 21, 0.36); }
+.perf-image-card img { display: block; width: 100%; height: 110px; object-fit: cover; border-radius: 6px; background: #0b1018; }
+.perf-image-caption { width: 100%; margin-top: 0.35rem; font-size: 0.64rem; }
+.perf-image-controls { display: flex; justify-content: space-between; align-items: center; gap: 0.3rem; margin-top: 0.35rem; }
+@media (max-width: 720px) {
+  .perf-entry-grid, .perf-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

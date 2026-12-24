@@ -11,3 +11,4 @@ content.db-shm
 content.db.bak.*
 uploads/
 .pytest_cache/
+.update_backups/

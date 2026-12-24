@@ -1945,3 +1945,378 @@ def test_llm_provider_extracts_json_from_fences():
     assert extract_json('```json\n{"ok": true}\n```') == {"ok": True}
     assert extract_json('Here is the result: {"count": 2}') == {"count": 2}
     assert extract_json("not json") is None
+
+
+def _perf_test_task(client, day="2033-02-01"):
+    platform_id = _first_org_platform()
+    iso = _free_future_task_slot(platform_id, day)
+    resp = client.post("/api/tasks", json={
+        "task_date": iso, "platform_id": platform_id,
+        "title": "Performance test task", "content": "Creative copy for performance report",
+    })
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    return resp.get_json()["id"], iso
+
+
+def _cleanup_perf_task(task_id):
+    with app_module.app.app_context():
+        db = app_module.get_db()
+        for row in db.execute(
+            "SELECT file_path FROM task_performance_images WHERE task_id = ?", (task_id,)
+        ).fetchall():
+            try:
+                if row["file_path"] and os.path.exists(row["file_path"]):
+                    os.remove(row["file_path"])
+            except OSError:
+                pass
+        for table in (
+            "task_performance_images", "task_performance_daily",
+            "task_performance_entries", "task_boost_profiles",
+        ):
+            db.execute(f"DELETE FROM {table} WHERE task_id = ?", (task_id,))
+        db.execute("DELETE FROM daily_tasks WHERE id = ?", (task_id,))
+        db.commit()
+
+
+def test_task_performance_manual_boost_report_and_exports():
+    """Manual snapshots, boost targets and PDF/Excel exports work end to end."""
+    client = app_module.app.test_client()
+    task_id, _day = _perf_test_task(client)
+    try:
+        resp = client.post(f"/api/task/{task_id}/performance", json={
+            "entry_date": "2033-02-02",
+            "spend": "12.5", "impressions": "1000", "reach": "800",
+            "clicks": "25", "link_clicks": "20", "reactions": "40",
+            "comments": "5", "shares": "2", "saves": "3",
+            "messages_started": "4", "whatsapp_conversations": "3",
+            "leads": "2", "conversions": "1", "revenue": "50",
+            "notes": "First check-in",
+        })
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        payload = resp.get_json()["performance"]
+        summary = payload["summary"]
+        assert summary["source"] == "manual"
+        metrics = summary["metrics"]
+        assert metrics["impressions"] == 1000
+        assert metrics["reach"] == 800
+        assert metrics["engagements"] == 50
+        assert metrics["messages_started"] == 4
+        assert metrics["whatsapp_conversations"] == 3
+        assert metrics["ctr"] == 2.5
+        assert summary["status"]["label"] == "Not set"
+
+        boost = client.post(f"/api/task/{task_id}/boost-profile", json={
+            "provider": "meta", "external_ad_id": "123456789",
+            "objective": "awareness", "manual_status": "active",
+            "start_date": "2033-02-02", "end_date": "2033-02-10",
+            "budget": "100", "currency": "USD",
+            "target_metric": "reach", "target_value": "2000",
+        })
+        assert boost.status_code == 200, boost.get_data(as_text=True)
+        boost_data = boost.get_json()
+        assert boost_data["profile"]["manual_status"] == "active"
+        assert boost_data["performance"]["summary"]["status"]["label"] == "Active"
+        assert boost_data["performance"]["summary"]["targets"]
+
+        second = client.post(f"/api/task/{task_id}/performance", json={
+            "entry_date": "2033-02-05",
+            "spend": "30", "impressions": "2500", "reach": "1900",
+            "clicks": "60", "reactions": "80", "comments": "10",
+            "shares": "5", "saves": "5", "whatsapp_conversations": "7",
+        })
+        assert second.status_code == 200, second.get_data(as_text=True)
+        latest = client.get(f"/api/task/{task_id}/performance").get_json()
+        assert latest["summary"]["metrics"]["reach"] == 1900
+        assert latest["summary"]["metrics"]["whatsapp_conversations"] == 7
+        assert latest["summary"]["targets"][0]["pct"] > 0
+        body = client.get(f"/org/1/task/{task_id}/report").get_data(as_text=True)
+        for text in ("Content Performance Report", "Download PDF", "Executive summary",
+                     "Key performance indicators", "Performance history",
+                     "Key observations", "WhatsApp conversations", "Performance test task"):
+            assert text in body, f"Missing report section: {text}"
+
+        pdf = client.get(f"/org/1/task/{task_id}/report.pdf")
+        assert pdf.status_code == 200, pdf.get_data(as_text=True)
+        assert pdf.data.startswith(b"%PDF")
+        assert "attachment; filename=" in pdf.headers["Content-Disposition"]
+
+        xlsx = client.get(f"/org/1/task/{task_id}/report.xlsx")
+        assert xlsx.status_code == 200, xlsx.get_data(as_text=True)
+        assert xlsx.data.startswith(b"PK")
+        from openpyxl import load_workbook
+        workbook = load_workbook(io.BytesIO(xlsx.data), read_only=True)
+        for sheet in ("Summary", "Performance", "Breakdowns", "Timeline", "Media"):
+            assert sheet in workbook.sheetnames
+
+        invalid = client.post(f"/api/task/{task_id}/performance", json={"spend": "-5"})
+        assert invalid.status_code == 400
+    finally:
+        _cleanup_perf_task(task_id)
+
+
+def test_task_performance_image_upload_toggle_and_report():
+    """Images are normalized, auth-served and can be toggled out of reports."""
+    from PIL import Image
+    client = app_module.app.test_client()
+    task_id, _day = _perf_test_task(client)
+    image_id = None
+    try:
+        buffer = io.BytesIO()
+        Image.new("RGB", (320, 200), (60, 120, 200)).save(buffer, "PNG")
+        buffer.seek(0)
+        resp = client.post(
+            f"/api/task/{task_id}/performance/images",
+            data={"file": (buffer, "meta-dashboard.png"), "caption": "Meta dashboard capture",
+                  "include_in_report": "1"},
+            content_type="multipart/form-data",
+        )
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        image = resp.get_json()["image"]
+        image_id = image["id"]
+        assert image["mime_type"] in ("image/png", "image/jpeg")
+        assert image["include_in_report"] == 1
+        view = client.get(f"/api/performance-images/{image_id}/view")
+        assert view.status_code == 200
+        assert view.data.startswith(b"\x89PNG") or view.data.startswith(b"\xff\xd8")
+        report = client.get(f"/org/1/task/{task_id}/report")
+        assert "Meta dashboard capture" in report.get_data(as_text=True)
+        toggle = client.post(f"/api/performance-images/{image_id}", json={
+            "include_in_report": False, "caption": "Excluded capture",
+        })
+        assert toggle.status_code == 200
+        excluded = client.get(f"/org/1/task/{task_id}/report").get_data(as_text=True)
+        assert "Excluded capture" not in excluded
+        xlsx = client.get(f"/org/1/task/{task_id}/report.xlsx")
+        assert xlsx.status_code == 200
+        pdf = client.get(f"/org/1/task/{task_id}/report.pdf")
+        assert pdf.status_code == 200 and pdf.data.startswith(b"%PDF")
+        bad_svg = io.BytesIO(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>")
+        resp = client.post(
+            f"/api/task/{task_id}/performance/images",
+            data={"file": (bad_svg, "bad.svg")}, content_type="multipart/form-data",
+        )
+        assert resp.status_code == 400
+        fake_png = io.BytesIO(b"not really an image")
+        resp = client.post(
+            f"/api/task/{task_id}/performance/images",
+            data={"file": (fake_png, "fake.png")}, content_type="multipart/form-data",
+        )
+        assert resp.status_code == 400
+        deleted = client.delete(f"/api/performance-images/{image_id}")
+        assert deleted.status_code == 200
+        image_id = None
+    finally:
+        if image_id:
+            client.delete(f"/api/performance-images/{image_id}")
+        _cleanup_perf_task(task_id)
+
+
+def test_performance_meta_sync_and_status(monkeypatch):
+    """Meta connector stores encrypted credentials, syncs status/insights and handles errors."""
+    client = app_module.app.test_client()
+    task_id, _day = _perf_test_task(client)
+    raw_token = "meta-secret-token-987654"
+
+    def fake_status(ad_id, token):
+        assert ad_id == "555000111"
+        assert token == raw_token
+        return {"id": ad_id, "name": "Boosted post", "status": "ACTIVE",
+                "effective_status": "ACTIVE", "start_time": "", "stop_time": "",
+                "created_time": ""}
+
+    def fake_insights(ad_id, token, since=None, until=None):
+        return [
+            {"metric_date": "2033-02-02", "placement": "", "spend": 10.0,
+             "impressions": 1000, "reach": 800, "clicks": 20, "link_clicks": 15,
+             "reactions": 30, "comments": 4, "shares": 1, "saves": 2,
+             "video_views": 0, "messages_started": 3, "whatsapp_conversations": 0,
+             "leads": 1, "conversions": 1, "revenue": 25.0, "engagements": 0},
+            {"metric_date": "2033-02-03", "placement": "", "spend": 15.0,
+             "impressions": 1500, "reach": 1100, "clicks": 30, "link_clicks": 25,
+             "reactions": 45, "comments": 6, "shares": 2, "saves": 3,
+             "video_views": 0, "messages_started": 4, "whatsapp_conversations": 2,
+             "leads": 2, "conversions": 1, "revenue": 40.0, "engagements": 0},
+        ]
+
+    def fake_placements(ad_id, token, since=None, until=None):
+        return [
+            {"metric_date": "2033-02-02", "placement": "facebook / feed",
+             "spend": 6.0, "impressions": 600, "reach": 500, "clicks": 12,
+             "link_clicks": 10, "reactions": 18, "comments": 2, "shares": 1,
+             "saves": 1, "video_views": 0, "messages_started": 1,
+             "whatsapp_conversations": 0, "leads": 0, "conversions": 0,
+             "revenue": 0.0, "engagements": 0},
+        ]
+
+    try:
+        save = client.post("/api/orgs/1/performance-integration", json={
+            "provider": "meta", "account_id": "act_123456789",
+            "currency": "USD", "access_token": raw_token,
+        })
+        assert save.status_code == 200, save.get_data(as_text=True)
+        integration = save.get_json()["integration"]
+        assert integration["connected"] is True
+        assert raw_token not in save.get_data(as_text=True)
+        assert integration["token_hint"].endswith("7654")
+        boost = client.post(f"/api/task/{task_id}/boost-profile", json={
+            "provider": "meta", "external_ad_id": "555000111",
+            "start_date": "2033-02-01", "end_date": "2033-02-10", "currency": "USD",
+        })
+        assert boost.status_code == 200, boost.get_data(as_text=True)
+        monkeypatch.setattr(app_module, "fetch_ad_status", fake_status)
+        monkeypatch.setattr(app_module, "fetch_ad_insights", fake_insights)
+        monkeypatch.setattr(app_module, "fetch_placement_insights", fake_placements)
+        sync = client.post(f"/api/task/{task_id}/performance/sync")
+        assert sync.status_code == 200, sync.get_data(as_text=True)
+        sync_data = sync.get_json()
+        assert sync_data["sync"]["rows"] >= 3
+        performance = sync_data["performance"]
+        assert performance["summary"]["source"] == "api"
+        metrics = performance["summary"]["metrics"]
+        assert metrics["impressions"] == 2500
+        assert metrics["reach"] == 1900
+        assert metrics["engagements"] == 93
+        assert metrics["messages_started"] == 7
+        assert metrics["whatsapp_conversations"] == 2
+        assert performance["profile"]["api_effective_status"] == "ACTIVE"
+        assert performance["summary"]["status"]["label"] == "Active"
+        assert performance["summary"]["placements"]
+        assert all(row["source"] == "api" for row in performance["summary"]["history"])
+        assert raw_token not in sync.get_data(as_text=True)
+        sync_all = client.post("/api/orgs/1/performance-integration/sync")
+        assert sync_all.status_code == 200
+        assert any(item["task_id"] == task_id and item["ok"] for item in sync_all.get_json()["results"])
+        end = client.post(f"/api/task/{task_id}/boost-profile", json={"tracking_ended": True})
+        assert end.status_code == 200
+        skipped = client.post(f"/api/task/{task_id}/performance/sync")
+        assert skipped.status_code == 200
+        assert skipped.get_json()["sync"]["skipped"] is True
+        assert skipped.get_json()["sync"]["rows"] == 0
+        client.post(f"/api/task/{task_id}/boost-profile", json={"tracking_ended": False})
+        def boom(*args, **kwargs):
+            raise app_module.MetaError("Token expired")
+        monkeypatch.setattr(app_module, "fetch_ad_status", boom)
+        failed = client.post(f"/api/task/{task_id}/performance/sync")
+        assert failed.status_code == 502
+        assert "Token expired" in failed.get_json()["error"]
+        after = client.get(f"/api/task/{task_id}/performance").get_json()
+        assert after["profile"]["sync_error"] == "Token expired"
+        assert after["summary"]["metrics"]["impressions"] == 2500
+    finally:
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            db.execute("DELETE FROM performance_integrations WHERE org_id = 1")
+            db.commit()
+        _cleanup_perf_task(task_id)
+
+
+def test_metrics_page_uses_manual_performance_data():
+    """Org metrics surface manual performance and label the source instead of unavailable."""
+    client = app_module.app.test_client()
+    org_name = "Performance Metrics Org 8842"
+    created = client.post("/api/orgs", json={"name": org_name})
+    assert created.status_code == 200, created.get_data(as_text=True)
+    org_id = created.get_json()["id"]
+    try:
+        client.post("/api/orgs/switch", json={"org_id": org_id})
+        with app_module.app.app_context():
+            db = app_module.get_db()
+            platform_id = db.execute(
+                "SELECT id FROM platforms WHERE org_id = ? ORDER BY id LIMIT 1", (org_id,)
+            ).fetchone()["id"]
+        from datetime import date
+        today = date.today().isoformat()
+        task = client.post("/api/tasks", json={
+            "task_date": today, "platform_id": platform_id,
+            "title": "Metrics perf task", "content": "copy",
+        })
+        assert task.status_code == 200, task.get_data(as_text=True)
+        task_id = task.get_json()["id"]
+        entry = client.post(f"/api/task/{task_id}/performance", json={
+            "entry_date": today, "spend": "20", "impressions": "1200",
+            "reach": "900", "clicks": "30", "reactions": "50",
+        })
+        assert entry.status_code == 200, entry.get_data(as_text=True)
+        page = client.get(f"/org/{org_id}/metrics?range=7")
+        assert page.status_code == 200
+        body = page.get_data(as_text=True)
+        assert "Self-reported performance is available" in body
+        assert "Measured platform analytics are not connected" not in body
+        assert "900" in body
+        export = client.get(f"/org/{org_id}/metrics/export.csv?range=7")
+        assert export.status_code == 200
+        csv_body = export.get_data(as_text=True)
+        assert "Reach,900,self-reported" in csv_body
+        assert "Impressions,1200,self-reported" in csv_body
+        report = client.get(f"/org/{org_id}/task/{task_id}/report")
+        assert report.status_code == 200
+        pdf = client.get(f"/org/{org_id}/task/{task_id}/report.pdf")
+        assert pdf.status_code == 200 and pdf.data.startswith(b"%PDF")
+    finally:
+        client.delete(f"/api/orgs/{org_id}")
+
+
+def test_system_restart_endpoint_schedules_restart(monkeypatch):
+    """Restart endpoint responds first and schedules a single self-restart."""
+    calls = []
+    monkeypatch.setattr(app_module, "_schedule_server_restart", lambda delay=0.9: calls.append(delay))
+    app_module._RESTART_STATE["pending"] = False
+    client = app_module.app.test_client()
+    try:
+        first = client.post("/api/system/restart")
+        assert first.status_code == 200
+        assert first.get_json()["restarting"] is True
+        assert len(calls) == 1
+        app_module._RESTART_STATE["pending"] = True
+        second = client.post("/api/system/restart")
+        assert second.status_code == 200
+        assert second.get_json().get("already") is True
+        assert len(calls) == 1
+    finally:
+        app_module._RESTART_STATE["pending"] = False
+
+
+def test_settings_has_restart_control():
+    client = app_module.app.test_client()
+    resp = client.get("/org/1/settings")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    assert 'id="settings-restart-server"' in body
+    assert "Restart server &amp; app" in body
+    assert "settings.js" in body
+
+
+def test_release_archive_download_uses_supported_accept_header(monkeypatch, tmp_path):
+    """GitHub tarball endpoints reject application/octet-stream; download must use */*."""
+    import requests
+
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_content(self, chunk_size=65536):
+            yield b"archive-bytes"
+
+    def fake_get(url, headers=None, **kwargs):
+        captured["url"] = url
+        captured["headers"] = dict(headers or {})
+        return FakeResponse()
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    destination = tmp_path / "release.tar.gz"
+    app_module._download_release_archive(
+        "https://api.github.com/repos/example/repo/tarball/v1.0.0", str(destination)
+    )
+    assert destination.read_bytes() == b"archive-bytes"
+    assert captured["headers"].get("Accept") != "application/octet-stream"
+    assert captured["headers"].get("Accept") == "*/*"

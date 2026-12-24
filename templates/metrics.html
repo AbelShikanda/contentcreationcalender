@@ -141,27 +141,27 @@
       </div>
       <span class="metrics-kpi-badge">Unavailable</span>
     </div>
-    <div class="ws-metric metrics-kpi is-unavailable">
+    <div class="ws-metric metrics-kpi {{ '' if performance.has_data else 'is-unavailable' }}">
       <span class="ws-metric-icon tone-amber">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 1 16 0 8 8 0 0 1-16 0Z"/><path d="M2 12h20M12 4a13 13 0 0 1 0 16M12 4a13 13 0 0 0 0 16"/></svg>
       </span>
       <div>
         <span class="ws-metric-label">Total reach</span>
-        <strong>—</strong>
-        <small>Platform analytics not connected</small>
+        <strong>{{ performance.totals.reach|numfmt if performance.has_data else '—' }}</strong>
+        <small>{% if performance.has_data %}{{ external.source|replace('_', ' ') }} performance data{% else %}Platform analytics not connected{% endif %}</small>
       </div>
-      <span class="metrics-kpi-badge">Unavailable</span>
+      {% if not performance.has_data %}<span class="metrics-kpi-badge">Unavailable</span>{% endif %}
     </div>
-    <div class="ws-metric metrics-kpi is-unavailable">
+    <div class="ws-metric metrics-kpi {{ '' if performance.has_data else 'is-unavailable' }}">
       <span class="ws-metric-icon tone-amber">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 8.6a5 5 0 0 0-7.1 0L12 10.3l-1.7-1.7a5 5 0 0 0-7.1 7.1L12 23l8.8-7.3a5 5 0 0 0 0-7.1Z"/></svg>
       </span>
       <div>
         <span class="ws-metric-label">Total engagement</span>
-        <strong>—</strong>
-        <small>Likes, comments, shares unavailable</small>
+        <strong>{{ performance.totals.engagements|numfmt if performance.has_data else '—' }}</strong>
+        <small>{% if performance.has_data %}Likes, comments, shares and saves{% else %}Likes, comments, shares unavailable{% endif %}</small>
       </div>
-      <span class="metrics-kpi-badge">Unavailable</span>
+      {% if not performance.has_data %}<span class="metrics-kpi-badge">Unavailable</span>{% endif %}
     </div>
   </section>
 
@@ -170,8 +170,12 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5"/><circle cx="12" cy="16.5" r=".8" fill="currentColor" stroke="none"/><path d="M10.3 3.8 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/></svg>
     </span>
     <div>
+      {% if external.connected %}
+      <strong>{% if external.source == 'api' %}API-synced performance is connected{% elif external.source == 'manual' %}Self-reported performance is available{% else %}Mixed performance data is available{% endif %}</strong>
+      {% else %}
       <strong>Measured platform analytics are not connected</strong>
-      <p>{{ external.message }} Operational scheduling and workflow metrics remain fully available and are never presented as reach or engagement.</p>
+      {% endif %}
+      <p>{{ external.message }} Operational scheduling and workflow metrics remain fully available and are never presented as verified performance.</p>
       <div class="metrics-unavailable-chips">
         <span>Reach</span><span>Impressions</span><span>Engagement</span><span>Engagement rate</span><span>Audience growth</span><span>Conversions</span>
       </div>
@@ -212,7 +216,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>
             </span>
             <strong>This measurement is not available</strong>
-            <p>No authorized platform analytics source is connected. Reach, impressions and engagement are not estimated or inferred from completed tasks.</p>
+            <p>No performance data exists for this metric in the selected period. Add manual check-ins in a task's Performance tab or connect Meta Ads; values are never estimated from workflow completion.</p>
             <a class="ws-btn" href="{{ url_for('platforms', org_id=org_id) }}">Open platforms</a>
           </div>
         </div>
@@ -249,9 +253,9 @@
               <div><span>Completion</span><strong>{{ platform.completion_rate if platform.completion_rate is not none else '—' }}{% if platform.completion_rate is not none %}%{% endif %}</strong></div>
             </div>
             <div class="metrics-platform-external">
-              <span>Reach <strong>—</strong></span>
-              <span>Impressions <strong>—</strong></span>
-              <span>Engagement <strong>—</strong></span>
+              <span>Reach <strong>{{ platform.external.reach|numfmt }}</strong></span>
+              <span>Impressions <strong>{{ platform.external.impressions|numfmt }}</strong></span>
+              <span>Engagement <strong>{{ platform.external.engagement|numfmt }}</strong></span>
             </div>
             <div class="metrics-bar"><span style="width: {{ platform.completion_rate or 0 }}%"></span></div>
             <div class="metrics-platform-foot">
@@ -304,9 +308,9 @@
               <span class="is-complete" style="width: {{ format.completion_rate or 0 }}%"></span>
             </div>
             <div class="metrics-format-meta">
-              <span>Reach <strong>—</strong></span>
-              <span>Engagement <strong>—</strong></span>
-              <span>Engagement rate <strong>—</strong></span>
+              <span>Reach <strong>{{ format.external.reach|numfmt }}</strong></span>
+              <span>Engagement <strong>{{ format.external.engagement|numfmt }}</strong></span>
+              <span>Engagement rate <strong>{{ format.external.engagement_rate|pctfmt }}</strong></span>
             </div>
           </div>
           {% else %}
@@ -345,7 +349,7 @@
             </div>
             {% endfor %}
           </div>
-          <p class="metrics-footnote">Reach, engagement and trend per pillar are unavailable because no external analytics source is connected.</p>
+          <p class="metrics-footnote">{% if external.connected %}Reach and engagement by pillar are not broken out separately; open task reports for per-post performance.{% else %}Reach, engagement and trend per pillar are unavailable because no performance data is connected.{% endif %}</p>
         </section>
 
         <section class="ws-panel metrics-panel">
@@ -386,10 +390,10 @@
           <select class="ws-select" id="metrics-top-sort" aria-label="Sort content">
             <option value="recent">Most recent</option>
             <option value="quality">Highest workflow quality</option>
-            <option value="reach" disabled>Highest reach (unavailable)</option>
-            <option value="engagement" disabled>Highest engagement (unavailable)</option>
-            <option value="engagement_rate" disabled>Highest engagement rate (unavailable)</option>
-            <option value="impressions" disabled>Most impressions (unavailable)</option>
+            <option value="reach" {{ '' if performance.has_data else 'disabled' }}>Highest reach{{ '' if performance.has_data else ' (unavailable)' }}</option>
+            <option value="engagement" {{ '' if performance.has_data else 'disabled' }}>Highest engagement{{ '' if performance.has_data else ' (unavailable)' }}</option>
+            <option value="engagement_rate" {{ '' if performance.has_data else 'disabled' }}>Highest engagement rate{{ '' if performance.has_data else ' (unavailable)' }}</option>
+            <option value="impressions" {{ '' if performance.has_data else 'disabled' }}>Most impressions{{ '' if performance.has_data else ' (unavailable)' }}</option>
           </select>
         </div>
         <div class="metrics-table-wrap">
@@ -399,15 +403,15 @@
             </thead>
             <tbody>
               {% for item in top_content %}
-              <tr data-date="{{ item.task_date }}" data-quality="{{ item.quality_score or 0 }}" data-task-open="{{ item.id }}">
+              <tr data-date="{{ item.task_date }}" data-quality="{{ item.quality_score or 0 }}" data-reach="{{ item.reach or 0 }}" data-engagement="{{ item.engagement or 0 }}" data-engagement-rate="{{ item.engagement_rate or 0 }}" data-impressions="{{ item.impressions or 0 }}" data-task-open="{{ item.id }}">
                 <td><strong>{{ item.title }}</strong><span>Recent workflow content</span></td>
                 <td>{{ item.platform }}</td>
                 <td>{{ item.task_date }}</td>
                 <td><span class="ws-status {{ 'level-green' if item.status == 'done' else 'level-muted' }}">{{ item.status }}</span></td>
                 <td>{{ item.quality_score if item.quality_score is not none else '—' }}</td>
-                <td class="is-unavailable">—</td>
-                <td class="is-unavailable">—</td>
-                <td class="is-unavailable">—</td>
+                <td class="{{ '' if item.reach is not none else 'is-unavailable' }}">{{ item.reach|numfmt }}</td>
+                <td class="{{ '' if item.impressions is not none else 'is-unavailable' }}">{{ item.impressions|numfmt }}</td>
+                <td class="{{ '' if item.engagement is not none else 'is-unavailable' }}">{{ item.engagement|numfmt }}</td>
                 <td><button type="button" class="ws-icon-btn" data-open-task="{{ item.id }}" aria-label="Open {{ item.title }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></td>
               </tr>
               {% else %}
@@ -463,7 +467,7 @@
                 <span><strong>{{ campaign.scheduled }}</strong><small>scheduled</small></span>
                 <span><strong>{{ campaign.completed }}</strong><small>completed</small></span>
               </div>
-              <div class="metrics-campaign-external"><span>Reach —</span><span>Engagement —</span><span>Conversions —</span></div>
+              <div class="metrics-campaign-external"><span>Reach {{ campaign.external.reach|numfmt }}</span><span>Engagement {{ campaign.external.engagement|numfmt }}</span><span>Conversions {{ campaign.external.conversions|numfmt }}</span></div>
             </div>
             {% else %}
             <div class="metrics-empty metrics-empty-inline"><strong>No campaigns in this view</strong><p>Add campaign context or link ideas to campaigns.</p><a class="ws-btn" href="{{ url_for('knowledge', org_id=org_id) }}">Open knowledge</a></div>
@@ -553,9 +557,9 @@
         </div>
         <div class="metrics-data-state">
           <span class="ws-status level-green">Workflow measured</span>
-          <span class="ws-status level-muted">External unavailable</span>
+          <span class="ws-status {{ 'level-green' if external.connected else 'level-muted' }}">{{ ('Performance: ' ~ external.source) if external.connected else 'External unavailable' }}</span>
         </div>
-        <p class="dash-side-note">Scheduled and completed are internal workflow records. Reach, impressions, engagement, audience growth and conversions require connected platform analytics.</p>
+        <p class="dash-side-note">Scheduled and completed are internal workflow records. {% if external.connected %}Reach, impressions and engagement come from {{ external.source }} performance data and are labeled accordingly.{% else %}Reach, impressions, engagement, audience growth and conversions require manual entries or connected platform analytics.{% endif %}</p>
         <a class="ws-text-link" href="{{ url_for('platforms', org_id=org_id) }}">Review platform integrations →</a>
       </section>
     </aside>
@@ -585,7 +589,7 @@
       <div class="metrics-report-insights" id="metrics-report-insights"></div>
       <div class="metrics-report-note">
         <strong>Data note</strong>
-        <p>Workflow metrics are derived from content records in this organization. External performance values are unavailable because no authorized analytics source is connected.</p>
+        <p>Workflow metrics are derived from content records in this organization. {% if external.connected %}Performance values come from {{ external.source }} data and are labeled by source.{% else %}External performance values are unavailable because no manual performance data or analytics source is connected.{% endif %}</p>
       </div>
     </div>
     <div class="ws-modal-foot">
@@ -601,7 +605,7 @@
 {% include "_task_drawer.html" %}
 {% endblock %}
 {% block scripts %}
-<script id="metrics-data" type="application/json">{{ {"series": series, "reportSummary": report_summary, "platforms": platforms, "pillars": pillars, "insights": insights, "periodLabel": period_label, "filters": active_filters, "external": external, "topPlatform": top_platform, "orgId": org_id}|tojson }}</script>
+<script id="metrics-data" type="application/json">{{ {"series": series, "reportSummary": report_summary, "platforms": platforms, "pillars": pillars, "insights": insights, "periodLabel": period_label, "filters": active_filters, "external": external, "performance": performance, "topPlatform": top_platform, "orgId": org_id}|tojson }}</script>
 <script src="{{ url_for('static', filename='task_drawer.js') }}"></script>
 <script src="{{ url_for('static', filename='metrics.js') }}"></script>
 {% endblock %}

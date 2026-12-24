@@ -1,3 +1,4 @@
+import base64
 import csv
 import io
 import os
@@ -11,8 +12,10 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tarfile
 import tempfile
+import threading
 import time
 import zipfile
 from calendar import month_name, monthcalendar
@@ -79,6 +82,7 @@ from content_engine import (  # noqa: E402
 from content_engine.llm_config import (  # noqa: E402
     PROVIDER_DEFAULTS,
     configure as configure_llm,
+    decrypt_api_key,
     default_base_url,
     encrypt_api_key,
     is_ready,
@@ -92,6 +96,28 @@ from content_engine.llm_provider import (  # noqa: E402
 )
 from content_engine import llm_writer  # noqa: E402
 from content_engine import intelligence_ai  # noqa: E402
+from performance import (  # noqa: E402
+    ACTION_FIELDS,
+    METRIC_FIELDS,
+    MetaError,
+    build_performance_snapshot,
+    compute_targets,
+    derive_metrics,
+    fetch_ad_insights,
+    fetch_ad_status,
+    fetch_placement_insights,
+    format_money,
+    format_number,
+    format_pct,
+    normalize_account_id,
+    serialize_boost_profile,
+    serialize_image,
+    svg_bar_chart,
+    svg_hbar_chart,
+    svg_line_chart,
+    test_connection as meta_test_connection,
+)
+from performance.exports import build_report_workbook, image_data_uri  # noqa: E402
 
 configure_llm(app.config["SECRET_KEY"])
 
@@ -720,6 +746,132 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_intelligence_briefs_org
             ON intelligence_briefs(org_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS performance_integrations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            provider TEXT NOT NULL DEFAULT 'meta',
+            account_id TEXT DEFAULT '',
+            account_name TEXT DEFAULT '',
+            currency TEXT DEFAULT '',
+            access_token TEXT DEFAULT '',
+            token_hint TEXT DEFAULT '',
+            last_checked_at TEXT DEFAULT '',
+            last_sync_at TEXT DEFAULT '',
+            last_error TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT '',
+            UNIQUE(org_id, provider),
+            FOREIGN KEY (org_id) REFERENCES organizations(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS task_boost_profiles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            task_id INTEGER NOT NULL UNIQUE,
+            provider TEXT DEFAULT '',
+            external_ad_id TEXT DEFAULT '',
+            objective TEXT DEFAULT '',
+            start_date TEXT DEFAULT '',
+            end_date TEXT DEFAULT '',
+            budget REAL,
+            currency TEXT DEFAULT '',
+            target_metric TEXT DEFAULT '',
+            target_value REAL,
+            manual_status TEXT DEFAULT '',
+            manual_status_set_at TEXT DEFAULT '',
+            api_effective_status TEXT DEFAULT '',
+            api_status_checked_at TEXT DEFAULT '',
+            tracking_ended INTEGER DEFAULT 0,
+            last_synced_at TEXT DEFAULT '',
+            sync_error TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT '',
+            FOREIGN KEY (org_id) REFERENCES organizations(id),
+            FOREIGN KEY (task_id) REFERENCES daily_tasks(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_task_boost_profiles_org ON task_boost_profiles(org_id);
+
+        CREATE TABLE IF NOT EXISTS task_performance_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            task_id INTEGER NOT NULL,
+            recorded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            entry_date TEXT DEFAULT '',
+            spend REAL,
+            impressions INTEGER,
+            reach INTEGER,
+            clicks INTEGER,
+            link_clicks INTEGER,
+            reactions INTEGER,
+            comments INTEGER,
+            shares INTEGER,
+            saves INTEGER,
+            video_views INTEGER,
+            messages_started INTEGER,
+            whatsapp_conversations INTEGER,
+            leads INTEGER,
+            conversions INTEGER,
+            revenue REAL,
+            engagements INTEGER DEFAULT 0,
+            notes TEXT DEFAULT '',
+            source TEXT DEFAULT 'manual',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT '',
+            FOREIGN KEY (org_id) REFERENCES organizations(id),
+            FOREIGN KEY (task_id) REFERENCES daily_tasks(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_task_perf_entries_task ON task_performance_entries(task_id, entry_date);
+
+        CREATE TABLE IF NOT EXISTS task_performance_daily (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            task_id INTEGER NOT NULL,
+            provider TEXT DEFAULT 'meta',
+            external_ad_id TEXT DEFAULT '',
+            metric_date TEXT NOT NULL,
+            placement TEXT DEFAULT '',
+            spend REAL DEFAULT 0,
+            impressions INTEGER DEFAULT 0,
+            reach INTEGER DEFAULT 0,
+            clicks INTEGER DEFAULT 0,
+            link_clicks INTEGER DEFAULT 0,
+            reactions INTEGER DEFAULT 0,
+            comments INTEGER DEFAULT 0,
+            shares INTEGER DEFAULT 0,
+            saves INTEGER DEFAULT 0,
+            video_views INTEGER DEFAULT 0,
+            messages_started INTEGER DEFAULT 0,
+            whatsapp_conversations INTEGER DEFAULT 0,
+            leads INTEGER DEFAULT 0,
+            conversions INTEGER DEFAULT 0,
+            revenue REAL DEFAULT 0,
+            engagements INTEGER DEFAULT 0,
+            currency TEXT DEFAULT '',
+            synced_at TEXT DEFAULT '',
+            UNIQUE(task_id, provider, external_ad_id, metric_date, placement),
+            FOREIGN KEY (org_id) REFERENCES organizations(id),
+            FOREIGN KEY (task_id) REFERENCES daily_tasks(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_task_perf_daily_task ON task_performance_daily(task_id, metric_date);
+
+        CREATE TABLE IF NOT EXISTS task_performance_images (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            task_id INTEGER NOT NULL,
+            performance_entry_id INTEGER,
+            filename TEXT NOT NULL,
+            original_filename TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            mime_type TEXT DEFAULT '',
+            file_size INTEGER DEFAULT 0,
+            caption TEXT DEFAULT '',
+            include_in_report INTEGER DEFAULT 1,
+            uploaded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (org_id) REFERENCES organizations(id),
+            FOREIGN KEY (task_id) REFERENCES daily_tasks(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_task_perf_images_task ON task_performance_images(task_id);
         """
     )
     db.commit()
@@ -782,6 +934,9 @@ def init_db():
 
 DAYS_OF_WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 app.jinja_env.globals["DAYS_OF_WEEK"] = DAYS_OF_WEEK
+app.jinja_env.filters["numfmt"] = format_number
+app.jinja_env.filters["moneyfmt"] = format_money
+app.jinja_env.filters["pctfmt"] = format_pct
 
 # Base platform templates (shared structure, org-specific content customized at seed)
 BASE_PLATFORMS = [
@@ -2339,6 +2494,72 @@ def _change_pct(current, previous):
     return round(((current - previous) / previous) * 100, 1)
 
 
+def _new_perf_bucket():
+    return {field: 0 for field in METRIC_FIELDS}
+
+
+def _add_perf_bucket(bucket, metrics, clamp=False):
+    for field in METRIC_FIELDS:
+        if field in ("spend", "revenue"):
+            value = float((metrics or {}).get(field) or 0)
+            if clamp and value < 0:
+                value = 0.0
+            bucket[field] = round(float(bucket.get(field, 0) or 0) + value, 2)
+        else:
+            value = int(round(float((metrics or {}).get(field) or 0)))
+            if clamp and value < 0:
+                value = 0
+            bucket[field] = int(bucket.get(field, 0) or 0) + value
+
+
+def _metrics_performance_data(db, org_id, filters, task_rows):
+    buckets = {"platform": {}, "format": {}, "pillar": {}, "campaign": {}}
+    total_bucket = _new_perf_bucket()
+    by_task = {}
+    series_buckets = {}
+    sources = set()
+    for task in task_rows:
+        entries = _task_perf_entries(db, task["id"])
+        daily_rows = _task_perf_daily(db, task["id"])
+        if not entries and not daily_rows:
+            continue
+        snapshot = build_performance_snapshot(entries, daily_rows, None, None)
+        if not snapshot["has_data"]:
+            continue
+        metrics = snapshot["metrics"]
+        sources.add(snapshot["source"])
+        by_task[task["id"]] = metrics
+        _add_perf_bucket(total_bucket, metrics)
+        if task.get("platform_id") is not None:
+            _add_perf_bucket(
+                buckets["platform"].setdefault(task["platform_id"], _new_perf_bucket()), metrics
+            )
+        _add_perf_bucket(
+            buckets["format"].setdefault(_content_format_label(task.get("platform_format")), _new_perf_bucket()), metrics
+        )
+        if task.get("idea_pillar"):
+            _add_perf_bucket(buckets["pillar"].setdefault(task["idea_pillar"], _new_perf_bucket()), metrics)
+        if task.get("idea_campaign"):
+            _add_perf_bucket(buckets["campaign"].setdefault(task["idea_campaign"], _new_perf_bucket()), metrics)
+        for increment in snapshot["increments"]:
+            day = str(increment.get("date") or "")[:10]
+            if not day or day < filters["start_iso"] or day > filters["end_iso"]:
+                continue
+            _add_perf_bucket(series_buckets.setdefault(day, _new_perf_bucket()), increment, clamp=True)
+    source = "mixed" if len(sources) > 1 else (next(iter(sources)) if sources else "none")
+    return {
+        "has_data": bool(sources),
+        "source": source,
+        "totals": derive_metrics(total_bucket),
+        "by_task": by_task,
+        "by_platform": {k: derive_metrics(v) for k, v in buckets["platform"].items()},
+        "by_format": {k: derive_metrics(v) for k, v in buckets["format"].items()},
+        "by_pillar": {k: derive_metrics(v) for k, v in buckets["pillar"].items()},
+        "by_campaign": {k: derive_metrics(v) for k, v in buckets["campaign"].items()},
+        "series": {k: derive_metrics(v) for k, v in series_buckets.items()},
+    }
+
+
 def _build_metrics_payload(db, org_id, filters):
     start_d = filters["start"]
     end_d = filters["end"]
@@ -2379,6 +2600,8 @@ def _build_metrics_payload(db, org_id, filters):
             params,
         ).fetchall()
     ]
+
+    performance = _metrics_performance_data(db, org_id, filters, task_rows)
 
     social_rows = db.execute(
         "SELECT platform, verification_status FROM company_social_profiles WHERE org_id = ?",
@@ -2427,6 +2650,18 @@ def _build_metrics_payload(db, org_id, filters):
     max_platform_volume = max((row["scheduled"] for row in platform_rows), default=0)
     for row in platform_rows:
         row["share"] = round((row["scheduled"] / max_platform_volume) * 100, 1) if max_platform_volume else 0
+        perf_row = performance["by_platform"].get(row["id"])
+        if perf_row:
+            row["external_available"] = True
+            row["external"] = {
+                "reach": perf_row.get("reach"),
+                "impressions": perf_row.get("impressions"),
+                "engagement": perf_row.get("engagements"),
+                "engagement_rate": perf_row.get("engagement_rate"),
+                "spend": perf_row.get("spend"),
+                "conversions": perf_row.get("conversions"),
+                "audience_growth": None,
+            }
 
     format_map = {}
     for task in task_rows:
@@ -2453,6 +2688,15 @@ def _build_metrics_payload(db, org_id, filters):
             "engagement": None,
             "engagement_rate": None,
         }
+        perf_row = performance["by_format"].get(item["name"])
+        if perf_row:
+            item["external"] = {
+                "reach": perf_row.get("reach"),
+                "impressions": perf_row.get("impressions"),
+                "engagement": perf_row.get("engagements"),
+                "engagement_rate": perf_row.get("engagement_rate"),
+                "spend": perf_row.get("spend"),
+            }
     format_rows.sort(key=lambda row: (-row["scheduled"], row["name"].lower()))
 
     idea_where, idea_params = _idea_filter_clause(filters, start_iso, end_iso)
@@ -2540,6 +2784,14 @@ def _build_metrics_payload(db, org_id, filters):
                 "conversions": None,
             },
         })
+        perf_campaign = performance["by_campaign"].get(name)
+        if perf_campaign:
+            campaign_rows[-1]["external"] = {
+                "reach": perf_campaign.get("reach"),
+                "engagement": perf_campaign.get("engagements"),
+                "engagement_rate": perf_campaign.get("engagement_rate"),
+                "conversions": perf_campaign.get("conversions"),
+            }
     campaign_rows.sort(key=lambda row: (-row["scheduled"], -row["ideas"], row["name"].lower()))
 
     task_day_rows = {
@@ -2574,6 +2826,7 @@ def _build_metrics_payload(db, org_id, filters):
     for day in _date_series(start_d, end_d):
         key = day.isoformat()
         counts = task_day_rows.get(key, {})
+        perf_day = performance["series"].get(key)
         series.append({
             "date": key,
             "label": day.strftime("%a"),
@@ -2581,10 +2834,10 @@ def _build_metrics_payload(db, org_id, filters):
             "scheduled": counts.get("scheduled", 0) or 0,
             "completed": counts.get("completed", 0) or 0,
             "ideas": idea_day_rows.get(key, 0) or 0,
-            "reach": None,
-            "impressions": None,
-            "engagement": None,
-            "engagement_rate": None,
+            "reach": perf_day.get("reach") if perf_day else None,
+            "impressions": perf_day.get("impressions") if perf_day else None,
+            "engagement": perf_day.get("engagements") if perf_day else None,
+            "engagement_rate": perf_day.get("engagement_rate") if perf_day else None,
         })
 
     max_day = max((item["scheduled"] for item in series), default=0)
@@ -2615,6 +2868,7 @@ def _build_metrics_payload(db, org_id, filters):
     )
     top_content = []
     for task in top_source[:6]:
+        perf_task = performance["by_task"].get(task["id"]) or {}
         top_content.append({
             "id": task["id"],
             "title": task["title"] or task["platform_name"] or "Untitled content",
@@ -2622,10 +2876,10 @@ def _build_metrics_payload(db, org_id, filters):
             "task_date": task["task_date"],
             "status": task["status"],
             "quality_score": task["quality_score"],
-            "reach": None,
-            "impressions": None,
-            "engagement": None,
-            "engagement_rate": None,
+            "reach": perf_task.get("reach") if perf_task else None,
+            "impressions": perf_task.get("impressions") if perf_task else None,
+            "engagement": perf_task.get("engagements") if perf_task else None,
+            "engagement_rate": perf_task.get("engagement_rate") if perf_task else None,
         })
 
     selected_platform = None
@@ -2650,9 +2904,18 @@ def _build_metrics_payload(db, org_id, filters):
 
     top_platform = platform_rows[0] if platform_rows else None
     pending_total = current_tasks["pending"]
+    source_messages = {
+        "api": "API-synced performance from Meta Ads insights is included alongside workflow metrics.",
+        "manual": "Reach, impressions and engagement are self-reported from manual check-ins; no platform analytics integration is connected.",
+        "mixed": "Performance combines API-synced Meta Ads data and self-reported manual check-ins.",
+    }
     external_state = {
-        "connected": False,
-        "message": "No platform analytics integration is connected. Reach, impressions, engagement, audience and conversion metrics are unavailable.",
+        "connected": performance["has_data"],
+        "source": performance["source"],
+        "message": source_messages.get(
+            performance["source"],
+            "No platform analytics integration is connected. Reach, impressions, engagement, audience and conversion metrics are unavailable.",
+        ),
         "sources": [
             {
                 "platform": row["platform"],
@@ -2691,7 +2954,7 @@ def _build_metrics_payload(db, org_id, filters):
             "action": "Open ideas",
             "href": url_for("ideas", org_id=org_id),
         })
-    if external_state["sources"]:
+    if external_state["sources"] and not performance["has_data"]:
         insights.append({
             "tone": "warning",
             "title": "Performance measurement is not connected",
@@ -2699,6 +2962,20 @@ def _build_metrics_payload(db, org_id, filters):
             "supporting": f"{len(external_state['sources'])} social profile(s) configured · 0 analytics sources connected.",
             "action": "Review platforms",
             "href": url_for("platforms", org_id=org_id),
+        })
+    if performance["has_data"]:
+        perf_totals_insight = performance["totals"]
+        insights.append({
+            "tone": "info",
+            "title": "Performance data is available for this period",
+            "explanation": "Reach, impressions and engagement reflect the performance data source shown for this organization.",
+            "supporting": (
+                f"{perf_totals_insight.get('impressions', 0):,} impressions · "
+                f"{perf_totals_insight.get('reach', 0):,} reach · "
+                f"{perf_totals_insight.get('engagements', 0):,} engagements."
+            ),
+            "action": "Open metrics",
+            "href": url_for("metrics", org_id=org_id),
         })
     if not insights:
         insights.append({
@@ -2710,15 +2987,20 @@ def _build_metrics_payload(db, org_id, filters):
             "href": url_for("scheduler", org_id=org_id),
         })
 
+    perf_totals = performance["totals"]
+    perf_state = {
+        "api": "api synced", "manual": "self-reported", "mixed": "mixed sources",
+    }.get(performance["source"], "unavailable")
+    perf_value = (lambda key: perf_totals.get(key) if performance["has_data"] else None)
     report_summary = [
         {"label": "Scheduled content", "value": current_tasks["scheduled"], "state": "measured"},
         {"label": "Completed content", "value": current_tasks["completed"], "state": "workflow"},
         {"label": "Completion rate", "value": current_tasks["completion_rate"], "state": "calculated"},
         {"label": "Ideas created", "value": current_ideas["total"], "state": "measured"},
         {"label": "Verified published content", "value": None, "state": "unavailable"},
-        {"label": "Reach", "value": None, "state": "unavailable"},
-        {"label": "Impressions", "value": None, "state": "unavailable"},
-        {"label": "Engagement", "value": None, "state": "unavailable"},
+        {"label": "Reach", "value": perf_value("reach"), "state": perf_state if performance["has_data"] else "unavailable"},
+        {"label": "Impressions", "value": perf_value("impressions"), "state": perf_state if performance["has_data"] else "unavailable"},
+        {"label": "Engagement", "value": perf_value("engagements"), "state": perf_state if performance["has_data"] else "unavailable"},
         {"label": "Audience growth", "value": None, "state": "unavailable"},
     ]
 
@@ -2769,6 +3051,7 @@ def _build_metrics_payload(db, org_id, filters):
         "ideas": idea_rows,
         "insights": insights,
         "external": external_state,
+        "performance": performance,
         "top_platform": top_platform,
         "active_filters": active_filters,
         "selected_platform": selected_platform,
@@ -2835,22 +3118,33 @@ def metrics_export(org_id):
         round(payload["current_tasks"]["scheduled"] / active_days, 1) if active_days else "Unavailable",
     ])
     writer.writerow([])
-    writer.writerow(["Platform performance (operational)"])
-    writer.writerow(["Platform", "Scheduled", "Completed", "Pending", "Completion rate", "Analytics"])
+    def _or_unavailable(value):
+        return "Unavailable" if value is None else value
+
+    writer.writerow(["Platform performance"])
+    writer.writerow([
+        "Platform", "Scheduled", "Completed", "Pending", "Completion rate",
+        "Reach", "Impressions", "Engagement", "Engagement rate", "Spend", "Source",
+    ])
     for row in payload["platforms"]:
+        ext = row.get("external") or {}
         writer.writerow([
             row["name"], row["scheduled"], row["completed"], row["pending"],
             "Unavailable" if row["completion_rate"] is None else f"{row['completion_rate']}%",
-            "Not connected",
+            _or_unavailable(ext.get("reach")), _or_unavailable(ext.get("impressions")),
+            _or_unavailable(ext.get("engagement")), _or_unavailable(ext.get("engagement_rate")),
+            _or_unavailable(ext.get("spend")),
+            payload["external"].get("source") if row.get("external_available") else "Not connected",
         ])
     writer.writerow([])
-    writer.writerow(["Content format performance (operational)"])
+    writer.writerow(["Content format performance"])
     writer.writerow(["Format", "Scheduled", "Completed", "Pending", "Completion rate", "Reach", "Engagement"])
     for row in payload["formats"]:
+        ext = row.get("external") or {}
         writer.writerow([
             row["name"], row["scheduled"], row["completed"], row["pending"],
             "Unavailable" if row["completion_rate"] is None else f"{row['completion_rate']}%",
-            "Unavailable", "Unavailable",
+            _or_unavailable(ext.get("reach")), _or_unavailable(ext.get("engagement")),
         ])
     writer.writerow([])
     writer.writerow(["Content pillars"])
@@ -2864,9 +3158,11 @@ def metrics_export(org_id):
     writer.writerow(["Campaigns"])
     writer.writerow(["Campaign", "Start", "End", "Ideas", "Scheduled", "Completed", "Reach", "Engagement"])
     for row in payload["campaigns"]:
+        ext = row.get("external") or {}
         writer.writerow([
             row["name"], row["start_date"], row["end_date"], row["ideas"],
-            row["scheduled"], row["completed"], "Unavailable", "Unavailable",
+            row["scheduled"], row["completed"],
+            _or_unavailable(ext.get("reach")), _or_unavailable(ext.get("engagement")),
         ])
     writer.writerow([])
     writer.writerow(["Key insights (interpretations of workflow data)"])
@@ -2874,13 +3170,14 @@ def metrics_export(org_id):
     for row in payload["insights"]:
         writer.writerow([row["title"], row["explanation"], row["supporting"], row["action"]])
     writer.writerow([])
-    writer.writerow(["Recent completed content (external performance unavailable)"])
+    writer.writerow(["Recent content performance"])
     writer.writerow(["Title", "Platform", "Date", "Workflow status", "Quality score", "Reach", "Impressions", "Engagement"])
     for row in payload["top_content"]:
         writer.writerow([
             row["title"], row["platform"], row["task_date"], row["status"],
             "Unavailable" if row["quality_score"] is None else row["quality_score"],
-            "Unavailable", "Unavailable", "Unavailable",
+            _or_unavailable(row.get("reach")), _or_unavailable(row.get("impressions")),
+            _or_unavailable(row.get("engagement")),
         ])
     filename = f"metrics-org{org_id}-{filters['start_iso']}-to-{filters['end_iso']}.csv"
     return Response(
@@ -2953,7 +3250,19 @@ def api_delete_org(org_id):
         ).fetchall()
         if r["file_path"]
     ]
+    perf_paths = [
+        r["file_path"]
+        for r in db.execute(
+            "SELECT file_path FROM task_performance_images WHERE org_id = ?", (org_id,)
+        ).fetchall()
+        if r["file_path"]
+    ]
     org_tables = [
+        "task_performance_images",
+        "task_performance_daily",
+        "task_performance_entries",
+        "task_boost_profiles",
+        "performance_integrations",
         "content_generation_history",
         "content_idea_usage",
         "content_opportunities",
@@ -2979,7 +3288,7 @@ def api_delete_org(org_id):
     except sqlite3.DatabaseError as e:
         db.rollback()
         return jsonify({"error": f"could not delete organization: {e}"}), 500
-    for path in doc_paths:
+    for path in doc_paths + perf_paths:
         try:
             if os.path.exists(path):
                 os.remove(path)
@@ -5102,6 +5411,17 @@ def api_export_org(org_id):
         "content_knowledge": rows("SELECT * FROM content_knowledge WHERE org_id = ? ORDER BY id", (org_id,)),
         "intelligence_briefs": rows("SELECT * FROM intelligence_briefs WHERE org_id = ? ORDER BY id", (org_id,)),
         "generation_settings": _redact_settings_row(settings_row),
+        "performance_integrations": [
+            {key: value for key, value in row.items() if key != "access_token"}
+            for row in rows("SELECT * FROM performance_integrations WHERE org_id = ? ORDER BY id", (org_id,))
+        ],
+        "task_boost_profiles": rows("SELECT * FROM task_boost_profiles WHERE org_id = ? ORDER BY id", (org_id,)),
+        "task_performance_entries": rows("SELECT * FROM task_performance_entries WHERE org_id = ? ORDER BY id", (org_id,)),
+        "task_performance_daily": rows("SELECT * FROM task_performance_daily WHERE org_id = ? ORDER BY id", (org_id,)),
+        "task_performance_images": [
+            {key: value for key, value in row.items() if key != "file_path"}
+            for row in rows("SELECT * FROM task_performance_images WHERE org_id = ? ORDER BY id", (org_id,))
+        ],
     }
     filename = f"organization-{org_id}-{date.today().isoformat()}.json"
     return Response(
@@ -6971,6 +7291,1165 @@ def settings_page(org_id):
         recent_activity=recent_activity,
         server_timezone=server_timezone,
         app_version=_read_local_version(),
+        performance_integration=_performance_integration_payload(db, org_id),
+    )
+
+
+# ---------- Task performance, boosts and client reports ----------
+
+PERFORMANCE_IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
+PERFORMANCE_MAX_IMAGE_BYTES = 8 * 1024 * 1024
+PERFORMANCE_STALE_SECONDS = 30 * 60
+PERFORMANCE_POST_END_DAYS = 7
+PERFORMANCE_TARGET_METRICS = {
+    "spend", "impressions", "reach", "clicks", "link_clicks", "reactions",
+    "comments", "shares", "saves", "video_views", "messages_started",
+    "whatsapp_conversations", "leads", "conversions", "revenue", "engagements",
+}
+PERFORMANCE_ENTRY_NUMERIC_FIELDS = (
+    "spend", "impressions", "reach", "clicks", "link_clicks", "reactions",
+    "comments", "shares", "saves", "video_views", "messages_started",
+    "whatsapp_conversations", "leads", "conversions", "revenue",
+)
+PERFORMANCE_ENTRY_FLOAT_FIELDS = {"spend", "revenue"}
+
+
+def _truthy(value):
+    return str(value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _safe_brand_color(value, fallback):
+    text = str(value or "").strip()
+    if re.match(r"^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$", text):
+        return text
+    return fallback
+
+
+def _performance_integration(db, org_id, provider="meta"):
+    return db.execute(
+        "SELECT * FROM performance_integrations WHERE org_id = ? AND provider = ?",
+        (org_id, provider),
+    ).fetchone()
+
+
+def _performance_token(integration):
+    if not integration:
+        return ""
+    return decrypt_api_key(app.config["SECRET_KEY"], integration["access_token"] or "")
+
+
+def _performance_integration_payload(db, org_id, provider="meta"):
+    row = _performance_integration(db, org_id, provider)
+    if not row:
+        return {
+            "provider": provider, "connected": False, "account_id": "",
+            "account_name": "", "currency": "", "token_hint": "",
+            "last_checked_at": "", "last_sync_at": "", "last_error": "",
+        }
+    return {
+        "provider": row["provider"],
+        "connected": bool(_performance_token(row)),
+        "account_id": row["account_id"] or "",
+        "account_name": row["account_name"] or "",
+        "currency": row["currency"] or "",
+        "token_hint": row["token_hint"] or "",
+        "last_checked_at": row["last_checked_at"] or "",
+        "last_sync_at": row["last_sync_at"] or "",
+        "last_error": row["last_error"] or "",
+    }
+
+
+def _task_performance_row(db, task_id):
+    return db.execute(
+        """
+        SELECT dt.id, dt.org_id, dt.task_date, dt.status, dt.title, dt.content,
+               dt.link, dt.notes, dt.platform_id, p.name AS platform_name,
+               p.format AS platform_format, p.tier AS platform_tier,
+               ci.pillar AS idea_pillar, ci.campaign AS idea_campaign
+        FROM daily_tasks dt
+        JOIN platforms p ON p.id = dt.platform_id
+        LEFT JOIN content_ideas ci ON ci.id = dt.idea_id
+        WHERE dt.id = ? AND dt.deleted = 0
+        """,
+        (task_id,),
+    ).fetchone()
+
+
+def _task_boost_profile_row(db, task_id):
+    return db.execute("SELECT * FROM task_boost_profiles WHERE task_id = ?", (task_id,)).fetchone()
+
+
+def _task_perf_entries(db, task_id):
+    return db.execute(
+        """
+        SELECT * FROM task_performance_entries
+        WHERE task_id = ?
+        ORDER BY COALESCE(NULLIF(entry_date, ''), substr(recorded_at, 1, 10)) DESC, id DESC
+        """,
+        (task_id,),
+    ).fetchall()
+
+
+def _task_perf_daily(db, task_id):
+    return db.execute(
+        "SELECT * FROM task_performance_daily WHERE task_id = ? ORDER BY metric_date, placement, id",
+        (task_id,),
+    ).fetchall()
+
+
+def _task_perf_images(db, task_id, include_only=False):
+    clause = " AND include_in_report = 1" if include_only else ""
+    return db.execute(
+        f"SELECT * FROM task_performance_images WHERE task_id = ?{clause} ORDER BY uploaded_at, id",
+        (task_id,),
+    ).fetchall()
+
+
+def _serialize_performance_entry(row):
+    payload = {
+        "id": row["id"], "task_id": row["task_id"],
+        "recorded_at": row["recorded_at"] or "", "entry_date": row["entry_date"] or "",
+        "notes": row["notes"] or "", "source": "manual",
+        "engagements": row["engagements"] or 0,
+    }
+    for field in PERFORMANCE_ENTRY_NUMERIC_FIELDS:
+        payload[field] = row[field] if field in row.keys() else None
+    return payload
+
+
+def _parse_timestamp(value):
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone().replace(tzinfo=None)
+    return parsed
+
+
+def _age_seconds(value):
+    parsed = _parse_timestamp(value)
+    if parsed is None:
+        return None
+    return (datetime.utcnow() - parsed).total_seconds()
+
+
+def _performance_sync_due(profile, integration):
+    if not profile or not integration:
+        return False
+    if not (profile["external_ad_id"] or "").strip():
+        return False
+    if profile["tracking_ended"]:
+        return False
+    if not _performance_token(integration):
+        return False
+    age = _age_seconds(profile["last_synced_at"])
+    if age is None:
+        return True
+    if age < PERFORMANCE_STALE_SECONDS:
+        return False
+    effective = str(profile["api_effective_status"] or "").upper()
+    inactive = effective in (
+        "PAUSED", "ADSET_PAUSED", "CAMPAIGN_PAUSED", "ARCHIVED",
+        "DELETED", "COMPLETED", "DISAPPROVED", "REJECTED",
+    )
+    if inactive and age > PERFORMANCE_POST_END_DAYS * 86400:
+        return False
+    return True
+
+
+def _parse_optional_number(data, field, existing, cast=float):
+    if field in data:
+        raw = data.get(field)
+    elif existing is not None:
+        raw = existing[field] if field in existing.keys() else None
+    else:
+        raw = None
+    if raw in (None, ""):
+        return None
+    try:
+        return cast(float(raw))
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_performance_entry_payload(data, existing=None):
+    out = {}
+    for field in PERFORMANCE_ENTRY_NUMERIC_FIELDS:
+        if field in data:
+            raw = data.get(field)
+        elif existing is not None:
+            raw = existing.get(field)
+        else:
+            raw = None
+        if raw in (None, ""):
+            out[field] = None
+            continue
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f"{field} must be a number")
+        if number < 0:
+            raise ValueError(f"{field} cannot be negative")
+        if field in PERFORMANCE_ENTRY_FLOAT_FIELDS:
+            out[field] = round(number, 2)
+        else:
+            out[field] = int(round(number))
+    out["engagements"] = sum(
+        out.get(field) or 0 for field in ("reactions", "comments", "shares", "saves")
+    )
+    raw_date = data.get("entry_date") if "entry_date" in data else (
+        existing.get("entry_date") if existing else ""
+    )
+    if raw_date in (None, ""):
+        out["entry_date"] = (
+            existing.get("entry_date")
+            if existing and existing.get("entry_date")
+            else date.today().isoformat()
+        )
+    else:
+        out["entry_date"] = parse_iso_date(str(raw_date), "entry_date").isoformat()
+    if "notes" in data:
+        notes = str(data.get("notes") or "").strip()
+    else:
+        notes = str((existing.get("notes") if existing else "") or "").strip()
+    out["notes"] = notes[:2000]
+    if (
+        existing is None and not notes
+        and not any(out.get(field) not in (None, 0) for field in PERFORMANCE_ENTRY_NUMERIC_FIELDS)
+    ):
+        raise ValueError("Add at least one performance value or note")
+    return out
+
+
+def _task_performance_payload(db, task):
+    task_id = task["id"]
+    org_id = task["org_id"]
+    integration = _performance_integration(db, org_id)
+    profile = _task_boost_profile_row(db, task_id)
+    entries = _task_perf_entries(db, task_id)
+    daily_rows = _task_perf_daily(db, task_id)
+    image_rows = _task_perf_images(db, task_id)
+    snapshot = build_performance_snapshot(entries, daily_rows, profile, integration)
+    return {
+        "task_id": task_id, "org_id": org_id,
+        "report_url": url_for("task_report", org_id=org_id, task_id=task_id),
+        "pdf_url": url_for("task_report_pdf", org_id=org_id, task_id=task_id),
+        "xlsx_url": url_for("task_report_xlsx", org_id=org_id, task_id=task_id),
+        "profile": serialize_boost_profile(profile, integration),
+        "integration": _performance_integration_payload(db, org_id),
+        "summary": snapshot,
+        "entries": [_serialize_performance_entry(row) for row in entries],
+        "images": [serialize_image(row) for row in image_rows],
+        "sync_due": _performance_sync_due(profile, integration),
+    }
+
+
+@app.route("/api/task/<int:task_id>/performance", methods=["GET", "POST"])
+def api_task_performance(task_id):
+    db = get_db()
+    task = _task_performance_row(db, task_id)
+    if not task:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(task["org_id"])
+    if err:
+        return err
+    if request.method == "GET":
+        payload = _task_performance_payload(db, task)
+        payload["ok"] = True
+        return jsonify(payload)
+    data = request.get_json(silent=True) or {}
+    try:
+        entry = _parse_performance_entry_payload(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    now = datetime.utcnow().isoformat(timespec="seconds")
+    columns = [
+        "org_id", "task_id", "recorded_at", "entry_date", "spend", "impressions",
+        "reach", "clicks", "link_clicks", "reactions", "comments", "shares", "saves",
+        "video_views", "messages_started", "whatsapp_conversations", "leads",
+        "conversions", "revenue", "engagements", "notes", "source", "created_at", "updated_at",
+    ]
+    values = [
+        task["org_id"], task_id, now, entry["entry_date"], entry["spend"],
+        entry["impressions"], entry["reach"], entry["clicks"], entry["link_clicks"],
+        entry["reactions"], entry["comments"], entry["shares"], entry["saves"],
+        entry["video_views"], entry["messages_started"], entry["whatsapp_conversations"],
+        entry["leads"], entry["conversions"], entry["revenue"], entry["engagements"],
+        entry["notes"], "manual", now, now,
+    ]
+    cur = db.execute(
+        f"INSERT INTO task_performance_entries ({', '.join(columns)}) VALUES ({', '.join(['?'] * len(columns))})",
+        values,
+    )
+    db.commit()
+    return jsonify({"ok": True, "id": cur.lastrowid, "performance": _task_performance_payload(db, task)})
+
+
+@app.route("/api/task/<int:task_id>/performance/<int:entry_id>", methods=["POST", "DELETE"])
+def api_task_performance_entry(task_id, entry_id):
+    db = get_db()
+    task = _task_performance_row(db, task_id)
+    if not task:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(task["org_id"])
+    if err:
+        return err
+    row = db.execute(
+        "SELECT * FROM task_performance_entries WHERE id = ? AND task_id = ? AND org_id = ?",
+        (entry_id, task_id, task["org_id"]),
+    ).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    if request.method == "DELETE":
+        db.execute("DELETE FROM task_performance_entries WHERE id = ?", (entry_id,))
+        db.commit()
+        return jsonify({"ok": True, "performance": _task_performance_payload(db, task)})
+    data = request.get_json(silent=True) or {}
+    try:
+        entry = _parse_performance_entry_payload(data, existing=dict(row))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    now = datetime.utcnow().isoformat(timespec="seconds")
+    updates = {"entry_date": entry["entry_date"], "notes": entry["notes"], "updated_at": now}
+    for field in PERFORMANCE_ENTRY_NUMERIC_FIELDS:
+        updates[field] = entry[field]
+    updates["engagements"] = entry["engagements"]
+    set_clause = ", ".join(f"{key} = ?" for key in updates)
+    db.execute(
+        f"UPDATE task_performance_entries SET {set_clause} WHERE id = ?",
+        list(updates.values()) + [entry_id],
+    )
+    db.commit()
+    return jsonify({"ok": True, "performance": _task_performance_payload(db, task)})
+
+
+@app.route("/api/task/<int:task_id>/boost-profile", methods=["POST"])
+def api_task_boost_profile(task_id):
+    db = get_db()
+    task = _task_performance_row(db, task_id)
+    if not task:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(task["org_id"])
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    existing = _task_boost_profile_row(db, task_id)
+
+    def pick(key, default=""):
+        if key in data:
+            return data.get(key)
+        if existing is not None and key in existing.keys():
+            return existing[key]
+        return default
+
+    provider = str(pick("provider", "meta") or "").strip().lower()
+    if provider not in ("", "meta"):
+        return jsonify({"error": "provider must be meta or blank"}), 400
+    ad_id = str(pick("external_ad_id") or "").strip()
+    objective = str(pick("objective") or "").strip()[:120]
+    start_date = str(pick("start_date") or "").strip()
+    end_date = str(pick("end_date") or "").strip()
+    try:
+        if start_date:
+            start_date = parse_iso_date(start_date, "start_date").isoformat()
+        if end_date:
+            end_date = parse_iso_date(end_date, "end_date").isoformat()
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if start_date and end_date and end_date < start_date:
+        return jsonify({"error": "end_date cannot be before start_date"}), 400
+    budget = _parse_optional_number(data, "budget", existing, float)
+    target_value = _parse_optional_number(data, "target_value", existing, float)
+    for label, value, raw in (
+        ("budget", budget, pick("budget", None)),
+        ("target_value", target_value, pick("target_value", None)),
+    ):
+        if raw not in (None, "") and value is None:
+            return jsonify({"error": label + " must be a number"}), 400
+        if value is not None and value < 0:
+            return jsonify({"error": label + " cannot be negative"}), 400
+    target_metric = str(pick("target_metric") or "").strip()
+    if target_metric and target_metric not in PERFORMANCE_TARGET_METRICS:
+        return jsonify({"error": "invalid target_metric"}), 400
+    currency = str(pick("currency") or "").strip().upper()[:8]
+    manual_status = str(pick("manual_status") or "").strip().lower()
+    if manual_status not in ("", "active", "paused", "ended"):
+        return jsonify({"error": "invalid manual_status"}), 400
+    tracking_ended = (
+        1 if _truthy(data.get("tracking_ended")) else 0
+    ) if "tracking_ended" in data else int(existing["tracking_ended"] if existing else 0)
+    now = datetime.utcnow().isoformat(timespec="seconds")
+    ad_changed = bool(existing) and (
+        ad_id != (existing["external_ad_id"] or "")
+        or provider != (existing["provider"] or "")
+    )
+    manual_changed = (not existing) or manual_status != (existing["manual_status"] or "")
+    manual_set_at = now if (manual_changed and manual_status) else (
+        existing["manual_status_set_at"] if existing else ""
+    )
+    values = {
+        "provider": provider, "external_ad_id": ad_id, "objective": objective,
+        "start_date": start_date, "end_date": end_date, "budget": budget,
+        "currency": currency, "target_metric": target_metric,
+        "target_value": target_value, "manual_status": manual_status,
+        "manual_status_set_at": manual_set_at, "tracking_ended": tracking_ended,
+        "updated_at": now,
+    }
+    if existing:
+        values.update({
+            "api_effective_status": "" if ad_changed else existing["api_effective_status"],
+            "api_status_checked_at": "" if ad_changed else existing["api_status_checked_at"],
+            "last_synced_at": "" if ad_changed else existing["last_synced_at"],
+            "sync_error": "" if ad_changed else existing["sync_error"],
+        })
+        clause = ", ".join(f"{key} = ?" for key in values)
+        db.execute(
+            f"UPDATE task_boost_profiles SET {clause} WHERE id = ?",
+            list(values.values()) + [existing["id"]],
+        )
+    else:
+        values.update({
+            "org_id": task["org_id"], "task_id": task_id,
+            "provider": provider or "meta", "created_at": now,
+        })
+        db.execute(
+            f"INSERT INTO task_boost_profiles ({', '.join(values)}) VALUES ({', '.join(['?'] * len(values))})",
+            list(values.values()),
+        )
+    db.commit()
+    profile = _task_boost_profile_row(db, task_id)
+    integration = _performance_integration(db, task["org_id"])
+    return jsonify({
+        "ok": True,
+        "profile": serialize_boost_profile(profile, integration),
+        "performance": _task_performance_payload(db, task),
+    })
+
+
+def _normalize_upload_image(file):
+    from PIL import Image, ImageOps
+
+    if not file or not file.filename:
+        raise ValueError("no file selected")
+    original = os.path.basename(file.filename)
+    ext = original.rsplit(".", 1)[1].lower() if "." in original else ""
+    if ext not in PERFORMANCE_IMAGE_EXTENSIONS:
+        raise ValueError("only PNG, JPEG or WebP images are allowed")
+    raw = file.read()
+    if not raw:
+        raise ValueError("empty image file")
+    if len(raw) > PERFORMANCE_MAX_IMAGE_BYTES:
+        raise ValueError("image is larger than 8 MB")
+    try:
+        stream = io.BytesIO(raw)
+        probe = Image.open(stream)
+        probe.verify()
+        stream.seek(0)
+        image = Image.open(stream)
+        image.load()
+        image = ImageOps.exif_transpose(image)
+    except Exception:
+        raise ValueError("file is not a valid image")
+    image.thumbnail((2400, 2400))
+    has_alpha = image.mode in ("RGBA", "LA") or (
+        image.mode == "P" and "transparency" in image.info
+    )
+    if has_alpha:
+        image = image.convert("RGBA")
+        fmt, out_ext, mime = "PNG", "png", "image/png"
+    else:
+        image = image.convert("RGB")
+        fmt, out_ext, mime = "JPEG", "jpg", "image/jpeg"
+    buffer = io.BytesIO()
+    if fmt == "PNG":
+        image.save(buffer, format=fmt, optimize=True)
+    else:
+        image.save(buffer, format=fmt, quality=90, optimize=True)
+    data = buffer.getvalue()
+    if len(data) > PERFORMANCE_MAX_IMAGE_BYTES:
+        raise ValueError("processed image is larger than 8 MB")
+    return original, data, out_ext, mime
+
+
+@app.route("/api/task/<int:task_id>/performance/images", methods=["POST"])
+def api_upload_performance_image(task_id):
+    db = get_db()
+    task = _task_performance_row(db, task_id)
+    if not task:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(task["org_id"])
+    if err:
+        return err
+    if "file" not in request.files:
+        return jsonify({"error": "no file provided"}), 400
+    try:
+        original, data, ext, mime = _normalize_upload_image(request.files["file"])
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    folder = os.path.join(
+        app.config["UPLOAD_FOLDER"], "performance", str(task["org_id"]), str(task_id)
+    )
+    os.makedirs(folder, exist_ok=True)
+    stored = (
+        f"{task['org_id']}_{task_id}_{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
+        f"_{secrets.token_hex(4)}.{ext}"
+    )
+    path = os.path.join(folder, stored)
+    with open(path, "wb") as handle:
+        handle.write(data)
+    entry_id = request.form.get("performance_entry_id")
+    if entry_id not in (None, ""):
+        try:
+            entry_id = int(entry_id)
+        except (TypeError, ValueError):
+            return jsonify({"error": "invalid performance_entry_id"}), 400
+        exists = db.execute(
+            "SELECT id FROM task_performance_entries WHERE id = ? AND task_id = ?",
+            (entry_id, task_id),
+        ).fetchone()
+        if not exists:
+            return jsonify({"error": "performance entry not found"}), 404
+    else:
+        entry_id = None
+    caption = str(request.form.get("caption") or "").strip()[:240]
+    include = 0 if request.form.get("include_in_report") in ("0", "false", "off") else 1
+    cur = db.execute(
+        """
+        INSERT INTO task_performance_images
+        (org_id, task_id, performance_entry_id, filename, original_filename, file_path,
+         mime_type, file_size, caption, include_in_report, uploaded_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            task["org_id"], task_id, entry_id, stored, original, path, mime,
+            len(data), caption, include, datetime.utcnow().isoformat(timespec="seconds"),
+        ),
+    )
+    db.commit()
+    row = db.execute(
+        "SELECT * FROM task_performance_images WHERE id = ?", (cur.lastrowid,)
+    ).fetchone()
+    return jsonify({"ok": True, "image": serialize_image(row)})
+
+
+@app.route("/api/performance-images/<int:image_id>/view", methods=["GET"])
+def api_view_performance_image(image_id):
+    db = get_db()
+    row = db.execute(
+        "SELECT * FROM task_performance_images WHERE id = ?", (image_id,)
+    ).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    if not row["file_path"] or not os.path.exists(row["file_path"]):
+        return jsonify({"error": "image is no longer available"}), 404
+    return send_file(row["file_path"], mimetype=row["mime_type"] or None, as_attachment=False)
+
+
+@app.route("/api/performance-images/<int:image_id>", methods=["POST", "DELETE"])
+def api_update_performance_image(image_id):
+    db = get_db()
+    row = db.execute(
+        "SELECT * FROM task_performance_images WHERE id = ?", (image_id,)
+    ).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(row["org_id"])
+    if err:
+        return err
+    if request.method == "DELETE":
+        try:
+            if row["file_path"] and os.path.exists(row["file_path"]):
+                os.remove(row["file_path"])
+        except OSError:
+            pass
+        db.execute("DELETE FROM task_performance_images WHERE id = ?", (image_id,))
+        db.commit()
+        return jsonify({"ok": True})
+    data = request.get_json(silent=True) or {}
+    caption = str(data.get("caption", row["caption"]) or "").strip()[:240]
+    include = row["include_in_report"]
+    if "include_in_report" in data:
+        include = 1 if _truthy(data.get("include_in_report")) else 0
+    db.execute(
+        "UPDATE task_performance_images SET caption = ?, include_in_report = ? WHERE id = ?",
+        (caption, include, image_id),
+    )
+    db.commit()
+    saved = db.execute(
+        "SELECT * FROM task_performance_images WHERE id = ?", (image_id,)
+    ).fetchone()
+    return jsonify({"ok": True, "image": serialize_image(saved)})
+
+
+PERFORMANCE_DAILY_NUMERIC_FIELDS = (
+    "spend", "impressions", "reach", "clicks", "link_clicks", "reactions",
+    "comments", "shares", "saves", "video_views", "messages_started",
+    "whatsapp_conversations", "leads", "conversions", "revenue", "engagements",
+)
+
+
+def _performance_sync_window(profile, task):
+    end_date = str(profile["end_date"] or "") or date.today().isoformat()
+    start_date = str(profile["start_date"] or "") or str(task["task_date"] or "")
+    if not start_date:
+        start_date = (date.fromisoformat(end_date) - timedelta(days=30)).isoformat()
+    if start_date > end_date:
+        start_date = end_date
+    return start_date, end_date
+
+
+def _upsert_daily_metrics(db, org_id, task_id, provider, ad_id, rows, currency, synced_at):
+    if not rows:
+        return 0
+    columns = [
+        "org_id", "task_id", "provider", "external_ad_id", "metric_date",
+        "placement", "currency", "synced_at",
+    ] + list(PERFORMANCE_DAILY_NUMERIC_FIELDS)
+    updates = ", ".join(f"{f} = excluded.{f}" for f in PERFORMANCE_DAILY_NUMERIC_FIELDS)
+    updates += ", currency = excluded.currency, synced_at = excluded.synced_at"
+    sql = (
+        f"INSERT INTO task_performance_daily ({', '.join(columns)}) "
+        f"VALUES ({', '.join(['?'] * len(columns))}) "
+        f"ON CONFLICT(task_id, provider, external_ad_id, metric_date, placement) "
+        f"DO UPDATE SET {updates}"
+    )
+    count = 0
+    for row in rows:
+        metric_date = str(row.get("metric_date") or "").strip()
+        if not metric_date:
+            continue
+        values = [
+            org_id, task_id, provider, ad_id, metric_date,
+            str(row.get("placement") or "").strip(), currency or "", synced_at,
+        ]
+        for field in PERFORMANCE_DAILY_NUMERIC_FIELDS:
+            raw = row.get(field)
+            values.append(float(raw or 0) if field in ("spend", "revenue") else int(raw or 0))
+        db.execute(sql, values)
+        count += 1
+    return count
+
+
+def _record_perf_sync_error(db, profile_id, integration_id, message, now):
+    text = str(message or "")[:400]
+    if profile_id:
+        db.execute(
+            "UPDATE task_boost_profiles SET sync_error = ?, updated_at = ? WHERE id = ?",
+            (text, now, profile_id),
+        )
+    if integration_id:
+        db.execute(
+            "UPDATE performance_integrations SET last_error = ?, updated_at = ? WHERE id = ?",
+            (text, now, integration_id),
+        )
+    db.commit()
+
+
+def _sync_task_performance(db, task, profile, integration, include_placements=True):
+    provider = str(profile["provider"] or "meta").strip().lower() or "meta"
+    if provider != "meta":
+        raise MetaError("Unsupported performance provider")
+    if profile["tracking_ended"]:
+        return {
+            "ok": True, "status": str(profile["api_effective_status"] or ""),
+            "rows": 0, "skipped": True, "active": False, "reason": "tracking_ended",
+        }
+    token = _performance_token(integration)
+    if not token:
+        raise MetaError("Meta integration is not connected. Add an access token in Settings.")
+    ad_id = str(profile["external_ad_id"] or "").strip()
+    if not ad_id:
+        raise MetaError("Link a Meta ad ID to this task before syncing.")
+    now = datetime.utcnow().isoformat(timespec="seconds")
+    try:
+        ad_status = fetch_ad_status(ad_id, token)
+    except MetaError as exc:
+        _record_perf_sync_error(db, profile["id"], integration["id"], str(exc), now)
+        raise
+    effective = str(ad_status.get("effective_status") or "").upper()
+    db.execute(
+        "UPDATE task_boost_profiles SET api_effective_status = ?, api_status_checked_at = ?, updated_at = ? WHERE id = ?",
+        (effective, now, now, profile["id"]),
+    )
+    active = effective in ("ACTIVE", "PENDING_REVIEW")
+    age = _age_seconds(profile["last_synced_at"])
+    allow = active or age is None or age <= PERFORMANCE_POST_END_DAYS * 86400
+    if not allow and profile["end_date"]:
+        try:
+            end_d = date.fromisoformat(str(profile["end_date"]))
+            if date.today() <= end_d + timedelta(days=PERFORMANCE_POST_END_DAYS):
+                allow = True
+        except ValueError:
+            pass
+    if not allow:
+        db.execute(
+            "UPDATE task_boost_profiles SET sync_error = '', updated_at = ? WHERE id = ?",
+            (now, profile["id"]),
+        )
+        db.commit()
+        return {"ok": True, "status": effective, "rows": 0, "skipped": True, "active": False}
+    since, until = _performance_sync_window(profile, task)
+    currency = integration["currency"] or profile["currency"] or ""
+    rows_synced = 0
+    warning = ""
+    try:
+        main_rows = fetch_ad_insights(ad_id, token, since, until)
+        rows_synced += _upsert_daily_metrics(
+            db, task["org_id"], task["id"], provider, ad_id, main_rows, currency, now
+        )
+        if include_placements:
+            try:
+                placement_rows = fetch_placement_insights(ad_id, token, since, until)
+                rows_synced += _upsert_daily_metrics(
+                    db, task["org_id"], task["id"], provider, ad_id, placement_rows, currency, now
+                )
+            except MetaError as exc:
+                warning = str(exc)
+    except MetaError as exc:
+        _record_perf_sync_error(db, profile["id"], integration["id"], str(exc), now)
+        raise
+    db.execute(
+        "UPDATE task_boost_profiles SET last_synced_at = ?, sync_error = ?, updated_at = ? WHERE id = ?",
+        (now, warning[:300], now, profile["id"]),
+    )
+    db.execute(
+        "UPDATE performance_integrations SET last_sync_at = ?, last_error = ?, updated_at = ? WHERE id = ?",
+        (now, warning[:300], now, integration["id"]),
+    )
+    db.commit()
+    return {"ok": True, "status": effective, "rows": rows_synced, "warning": warning, "active": active}
+
+
+def _maybe_auto_sync_task(db, task, profile, integration):
+    if not _performance_sync_due(profile, integration):
+        return False
+    try:
+        _sync_task_performance(db, task, profile, integration)
+        return True
+    except MetaError:
+        return False
+
+
+@app.route("/api/orgs/<int:org_id>/performance-integration", methods=["GET", "POST"])
+def api_performance_integration(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    if request.method == "GET":
+        return jsonify({"ok": True, "integration": _performance_integration_payload(db, org_id)})
+    data = request.get_json(silent=True) or {}
+    provider = str(data.get("provider", "meta") or "meta").strip().lower()
+    if provider != "meta":
+        return jsonify({"error": "only the Meta provider is supported"}), 400
+    existing = _performance_integration(db, org_id, provider)
+    account_id = normalize_account_id(data.get("account_id", existing["account_id"] if existing else ""))
+    currency = str(data.get("currency", existing["currency"] if existing else "") or "").strip().upper()[:8]
+    token_enc = existing["access_token"] if existing else ""
+    token_hint = existing["token_hint"] if existing else ""
+    now = datetime.utcnow().isoformat(timespec="seconds")
+    if data.get("clear_token"):
+        token_enc, token_hint = "", ""
+    elif data.get("access_token"):
+        raw_token = str(data.get("access_token")).strip()
+        if raw_token and set(raw_token) != {"\u2022"} and not raw_token.startswith("\u2022"):
+            token_enc = encrypt_api_key(app.config["SECRET_KEY"], raw_token)
+            token_hint = mask_api_key(raw_token)
+    if existing:
+        db.execute(
+            "UPDATE performance_integrations SET account_id = ?, currency = ?, access_token = ?, "
+            "token_hint = ?, updated_at = ? WHERE id = ?",
+            (account_id, currency, token_enc, token_hint, now, existing["id"]),
+        )
+    else:
+        db.execute(
+            "INSERT INTO performance_integrations (org_id, provider, account_id, currency, "
+            "access_token, token_hint, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (org_id, provider, account_id, currency, token_enc, token_hint, now, now),
+        )
+    db.commit()
+    return jsonify({"ok": True, "integration": _performance_integration_payload(db, org_id, provider)})
+
+
+@app.route("/api/orgs/<int:org_id>/performance-integration/test", methods=["POST"])
+def api_performance_integration_test(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    existing = _performance_integration(db, org_id)
+    data = request.get_json(silent=True) or {}
+    account_id = normalize_account_id(data.get("account_id", existing["account_id"] if existing else ""))
+    token = str(data.get("access_token") or "").strip() or _performance_token(existing)
+    if not account_id:
+        return jsonify({"ok": False, "error": "Meta ad account ID is required."}), 400
+    if not token:
+        return jsonify({"ok": False, "error": "Meta access token is required."}), 400
+    now = datetime.utcnow().isoformat(timespec="seconds")
+    try:
+        account = meta_test_connection(account_id, token)
+    except MetaError as exc:
+        if existing:
+            db.execute(
+                "UPDATE performance_integrations SET last_checked_at = ?, last_error = ?, updated_at = ? WHERE id = ?",
+                (now, str(exc)[:400], now, existing["id"]),
+            )
+            db.commit()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    if existing:
+        db.execute(
+            "UPDATE performance_integrations SET account_id = ?, account_name = ?, currency = ?, "
+            "last_checked_at = ?, last_error = '', updated_at = ? WHERE id = ?",
+            (account_id, account.get("name") or "", account.get("currency") or "", now, now, existing["id"]),
+        )
+        db.commit()
+    return jsonify({"ok": True, "account": account, "integration": _performance_integration_payload(db, org_id)})
+
+
+@app.route("/api/task/<int:task_id>/performance/sync", methods=["POST"])
+def api_task_performance_sync(task_id):
+    db = get_db()
+    task = _task_performance_row(db, task_id)
+    if not task:
+        return jsonify({"error": "not found"}), 404
+    err = require_org_access(task["org_id"])
+    if err:
+        return err
+    profile = _task_boost_profile_row(db, task_id)
+    integration = _performance_integration(db, task["org_id"])
+    if not profile or not (profile["external_ad_id"] or "").strip():
+        return jsonify({"error": "Link a Meta ad ID to this task before syncing."}), 400
+    if not integration or not _performance_token(integration):
+        return jsonify({"error": "Meta integration is not connected. Add a token in Settings."}), 400
+    try:
+        result = _sync_task_performance(db, task, profile, integration)
+    except MetaError as exc:
+        return jsonify({"error": str(exc)}), 502
+    return jsonify({"ok": True, "sync": result, "performance": _task_performance_payload(db, task)})
+
+
+@app.route("/api/orgs/<int:org_id>/performance-integration/sync", methods=["POST"])
+def api_performance_sync_all(org_id):
+    err = _org_or_404(org_id)
+    if err:
+        return err
+    db = get_db()
+    integration = _performance_integration(db, org_id)
+    if not integration or not _performance_token(integration):
+        return jsonify({"error": "Meta integration is not connected."}), 400
+    rows = db.execute(
+        """
+        SELECT task_id FROM task_boost_profiles
+        WHERE org_id = ? AND provider = 'meta' AND COALESCE(external_ad_id, '') != ''
+          AND COALESCE(tracking_ended, 0) = 0
+        ORDER BY task_id
+        """,
+        (org_id,),
+    ).fetchall()
+    results = []
+    for row in rows:
+        task = _task_performance_row(db, row["task_id"])
+        profile = _task_boost_profile_row(db, row["task_id"])
+        if not task or not profile:
+            continue
+        try:
+            outcome = _sync_task_performance(db, task, profile, integration)
+            results.append({"task_id": row["task_id"], "ok": True, "sync": outcome})
+        except MetaError as exc:
+            results.append({"task_id": row["task_id"], "ok": False, "error": str(exc)})
+    return jsonify({"ok": True, "results": results, "integration": _performance_integration_payload(db, org_id)})
+
+
+def _build_task_report_context(db, org_id, task_id, with_image_data=False):
+    task = _task_performance_row(db, task_id)
+    if not task or int(task["org_id"]) != int(org_id):
+        return None
+    org = db.execute("SELECT * FROM organizations WHERE id = ?", (org_id,)).fetchone()
+    if not org:
+        return None
+    brand_row = db.execute(
+        "SELECT * FROM company_profiles WHERE org_id = ?", (org_id,)
+    ).fetchone()
+    brand_source = dict(brand_row) if brand_row else {}
+    brand = {
+        "company_name": brand_source.get("company_name") or org["name"],
+        "logo_url": brand_source.get("brand_logo_url") or "",
+        "primary_color": _safe_brand_color(brand_source.get("brand_primary_color"), "#162033"),
+        "secondary_color": _safe_brand_color(brand_source.get("brand_secondary_color"), "#44506a"),
+        "accent_color": _safe_brand_color(brand_source.get("brand_accent_color"), "#4f7cff"),
+    }
+    integration = _performance_integration(db, org_id)
+    profile = _task_boost_profile_row(db, task_id)
+    snapshot = build_performance_snapshot(
+        _task_perf_entries(db, task_id), _task_perf_daily(db, task_id), profile, integration
+    )
+    boost = serialize_boost_profile(profile, integration)
+    currency = (integration["currency"] if integration else "") or boost.get("currency") or ""
+    metrics = snapshot["metrics"]
+    start = boost.get("start_date") or ""
+    end = boost.get("end_date") or ""
+    window_label = f"{start} – {end}" if start and end else (start or end or task["task_date"] or "—")
+
+    cards = []
+
+    def card(label, display, key=""):
+        cards.append({"label": label, "display": display, "key": key})
+
+    card("Spend", format_money(metrics.get("spend"), currency), "spend")
+    card("Impressions", format_number(metrics.get("impressions")), "impressions")
+    card("Reach", format_number(metrics.get("reach")), "reach")
+    card("Clicks", format_number(metrics.get("clicks")), "clicks")
+    if metrics.get("link_clicks"):
+        card("Link clicks", format_number(metrics.get("link_clicks")), "link_clicks")
+    card("CTR", format_pct(metrics.get("ctr")), "ctr")
+    if metrics.get("spend"):
+        card("CPC", format_money(metrics.get("cpc"), currency), "cpc")
+        card("CPM", format_money(metrics.get("cpm"), currency), "cpm")
+    card("Engagements", format_number(metrics.get("engagements")), "engagements")
+    card("Engagement rate", format_pct(metrics.get("engagement_rate")), "engagement_rate")
+    for key, label in (
+        ("reactions", "Likes / reactions"), ("comments", "Comments"),
+        ("shares", "Shares"), ("saves", "Saves"), ("video_views", "Video views"),
+        ("messages_started", "Messages started"),
+        ("whatsapp_conversations", "WhatsApp conversations"),
+        ("leads", "Leads"), ("conversions", "Conversions"),
+    ):
+        if metrics.get(key):
+            card(label, format_number(metrics.get(key)), key)
+    if metrics.get("cost_per_result") is not None:
+        card("Cost per result", format_money(metrics.get("cost_per_result"), currency), "cost_per_result")
+    if metrics.get("revenue"):
+        card("Revenue", format_money(metrics.get("revenue"), currency), "revenue")
+    if metrics.get("roas") is not None:
+        card("ROAS", f"{metrics.get('roas'):,.2f}x", "roas")
+    if metrics.get("frequency") is not None and metrics.get("reach"):
+        card("Frequency", f"{metrics.get('frequency'):,.2f}", "frequency")
+
+    title = task["title"] or f"{task['platform_name']} content"
+    if snapshot["has_data"]:
+        bits = []
+        if metrics.get("spend"):
+            bits.append(f"{format_money(metrics.get('spend'), currency)} spend")
+        if metrics.get("impressions"):
+            bits.append(f"{format_number(metrics.get('impressions'))} impressions")
+        if metrics.get("reach"):
+            bits.append(f"{format_number(metrics.get('reach'))} people reached")
+        if metrics.get("clicks"):
+            bits.append(f"{format_number(metrics.get('clicks'))} clicks ({format_pct(metrics.get('ctr'))} CTR)")
+        if metrics.get("engagements"):
+            bits.append(f"{format_number(metrics.get('engagements'))} engagements")
+        if metrics.get("messages_started"):
+            bits.append(f"{format_number(metrics.get('messages_started'))} message conversations started")
+        if metrics.get("whatsapp_conversations"):
+            bits.append(f"{format_number(metrics.get('whatsapp_conversations'))} WhatsApp conversations")
+        if metrics.get("conversions"):
+            bits.append(f"{format_number(metrics.get('conversions'))} conversions")
+        elif metrics.get("leads"):
+            bits.append(f"{format_number(metrics.get('leads'))} leads")
+        detail = ", ".join(bits) if bits else "recorded metrics without spend or delivery values"
+        source_note = (
+            "Figures are API-synced from Meta Ads insights."
+            if snapshot["source"] == "api"
+            else "Figures are self-reported from manual performance check-ins."
+        )
+        summary_text = (
+            f"{title} on {task['platform_name'] or 'content'} registered {detail} "
+            f"for {window_label}. {source_note}"
+        )
+    else:
+        summary_text = (
+            f"No performance data has been recorded for {title} on "
+            f"{task['platform_name'] or 'this platform'} yet."
+        )
+    timeline = snapshot["timeline"]
+    increments = snapshot["increments"]
+    labels = [point.get("date") or "" for point in timeline]
+
+    def tvals(key):
+        return [point.get(key) or 0 for point in timeline]
+
+    if any(tvals("reach")) or any(tvals("impressions")):
+        line_series = [
+            {"name": "Reach", "color": "#5b6cf9", "values": tvals("reach")},
+            {"name": "Impressions", "color": "#16a9bd", "values": tvals("impressions")},
+        ]
+    elif any(tvals("clicks")) or any(tvals("engagements")):
+        line_series = [
+            {"name": "Clicks", "color": "#5b6cf9", "values": tvals("clicks")},
+            {"name": "Engagements", "color": "#19b57a", "values": tvals("engagements")},
+        ]
+    elif any(tvals("spend")):
+        line_series = [{"name": "Spend", "color": "#e59a2f", "values": tvals("spend")}]
+    else:
+        line_series = []
+    line_svg = svg_line_chart(labels, line_series, title="Cumulative performance")
+
+    inc_labels = [point.get("date") or "" for point in increments]
+    bar_key, bar_title = "impressions", "Daily impressions"
+    if not any(point.get("impressions") for point in increments):
+        if any(point.get("clicks") for point in increments):
+            bar_key, bar_title = "clicks", "Daily clicks"
+        elif any(point.get("engagements") for point in increments):
+            bar_key, bar_title = "engagements", "Daily engagements"
+        elif any(point.get("spend") for point in increments):
+            bar_key, bar_title = "spend", "Daily spend"
+    bar_svg = svg_bar_chart(
+        inc_labels, [point.get(bar_key) or 0 for point in increments],
+        color="#5b6cf9", title=bar_title,
+    )
+    action_items = [
+        {"name": item["label"], "value": item["value"], "display": format_number(item["value"])}
+        for item in snapshot["actions"] if item.get("value")
+    ]
+    actions_svg = svg_hbar_chart(action_items, color="#19b57a")
+
+    placements = snapshot["placements"]
+    placement_items = []
+    use_spend = not any(item.get("impressions") for item in placements)
+    for item in placements:
+        if use_spend:
+            value = item.get("spend") or 0
+            display = format_money(value, currency)
+        else:
+            value = item.get("impressions") or 0
+            display = f"{format_number(value)} impressions"
+        name = " / ".join(
+            part.replace("_", " ").title()
+            for part in str(item.get("name") or "").split("/") if part.strip()
+        ) or "Placement"
+        placement_items.append({"name": name, "value": value, "display": display})
+    placements_svg = svg_hbar_chart(placement_items, color="#5b6cf9")
+
+    image_rows = _task_perf_images(db, task_id, include_only=True)
+    images = []
+    for row in image_rows:
+        record = serialize_image(row)
+        record["file_path"] = row["file_path"]
+        record["view_url"] = url_for("api_view_performance_image", image_id=row["id"])
+        if with_image_data:
+            record["data_uri"] = image_data_uri(row["file_path"])
+        images.append(record)
+    source_label = {
+        "api": "API synced (Meta Ads)",
+        "manual": "Manual check-ins",
+        "none": "No data yet",
+    }.get(snapshot["source"], "No data yet")
+    return {
+        "org_id": org_id, "task_id": task_id,
+        "org": {"id": org["id"], "name": org["name"]},
+        "brand": brand,
+        "task": dict(task),
+        "boost": boost,
+        "status": snapshot["status"],
+        "snapshot": snapshot,
+        "metrics": metrics,
+        "kpi_cards": cards,
+        "targets": snapshot["targets"],
+        "observations": snapshot["observations"],
+        "history": snapshot["history"],
+        "actions": snapshot["actions"],
+        "placements": snapshot["placements"],
+        "timeline": timeline,
+        "increments": increments,
+        "charts": {
+            "line": line_svg, "bars": bar_svg,
+            "actions": actions_svg, "placements": placements_svg,
+        },
+        "images": images,
+        "source_label": source_label,
+        "currency": currency,
+        "window_label": window_label,
+        "summary_text": summary_text,
+        "generated_at": datetime.now().strftime("%b %d, %Y %H:%M"),
+        "prepared_date": date.today().isoformat(),
+    }
+
+
+def _report_task_or_error(db, org_id, task_id):
+    if not db.execute("SELECT id FROM organizations WHERE id = ?", (org_id,)).fetchone():
+        return None
+    task = _task_performance_row(db, task_id)
+    if not task or int(task["org_id"]) != int(org_id):
+        return None
+    return task
+
+
+def _refresh_report_task(db, org_id, task):
+    profile = _task_boost_profile_row(db, task["id"])
+    integration = _performance_integration(db, org_id)
+    _maybe_auto_sync_task(db, task, profile, integration)
+
+
+@app.route("/org/<int:org_id>/task/<int:task_id>/report")
+def task_report(org_id, task_id):
+    db = get_db()
+    task = _report_task_or_error(db, org_id, task_id)
+    if not task:
+        return "Task report not found", 404
+    session["org_id"] = org_id
+    _refresh_report_task(db, org_id, task)
+    context = _build_task_report_context(db, org_id, task_id)
+    if not context:
+        return "Task report not found", 404
+    return render_template("task_report.html", pdf_mode=False, **context)
+
+
+@app.route("/org/<int:org_id>/task/<int:task_id>/report.pdf")
+def task_report_pdf(org_id, task_id):
+    db = get_db()
+    task = _report_task_or_error(db, org_id, task_id)
+    if not task:
+        return "Task report not found", 404
+    session["org_id"] = org_id
+    _refresh_report_task(db, org_id, task)
+    context = _build_task_report_context(db, org_id, task_id, with_image_data=True)
+    if not context:
+        return "Task report not found", 404
+    try:
+        from weasyprint import HTML
+    except Exception:
+        return "PDF export requires WeasyPrint. Install requirements.txt to enable it.", 503
+    try:
+        html = render_template("task_report.html", pdf_mode=True, **context)
+        pdf_bytes = HTML(string=html, base_url=BASE_DIR).write_pdf()
+    except Exception as exc:  # noqa: BLE001
+        app.logger.exception("PDF report export failed for task %s", task_id)
+        return f"PDF export failed: {exc}", 500
+    filename = f"content-report-{task_id}-{date.today().isoformat()}.pdf"
+    return Response(
+        pdf_bytes, mimetype="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.route("/org/<int:org_id>/task/<int:task_id>/report.xlsx")
+def task_report_xlsx(org_id, task_id):
+    db = get_db()
+    task = _report_task_or_error(db, org_id, task_id)
+    if not task:
+        return "Task report not found", 404
+    session["org_id"] = org_id
+    _refresh_report_task(db, org_id, task)
+    context = _build_task_report_context(db, org_id, task_id)
+    if not context:
+        return "Task report not found", 404
+    try:
+        stream = build_report_workbook(context)
+    except Exception as exc:  # noqa: BLE001
+        app.logger.exception("Excel report export failed for task %s", task_id)
+        return f"Excel export failed: {exc}", 500
+    filename = f"content-report-{task_id}-{date.today().isoformat()}.xlsx"
+    return send_file(
+        stream,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True, download_name=filename,
     )
 
 
@@ -6990,6 +8469,7 @@ UPDATE_PRESERVED_NAMES = {
     "venv",
     "__pycache__",
     ".pytest_cache",
+    ".update_backups",
     "content.db",
     "content.db-wal",
     "content.db-shm",
@@ -7124,7 +8604,7 @@ def _download_release_archive(download_url, destination):
     import requests
 
     headers = {
-        "Accept": "application/octet-stream",
+        "Accept": "*/*",
         "User-Agent": "ContentCalendar-Updater",
     }
     try:
@@ -7135,7 +8615,10 @@ def _download_release_archive(download_url, destination):
                     if chunk:
                         handle.write(chunk)
     except requests.RequestException as exc:
-        raise RuntimeError("Could not download the release archive.") from exc
+        detail = str(exc) or exc.__class__.__name__
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        suffix = f" (HTTP {status})" if status else ""
+        raise RuntimeError(f"Could not download the release archive{suffix}: {detail}") from exc
 
 
 def _extract_release_archive(archive_path, extract_dir):
@@ -7155,6 +8638,31 @@ def _extract_release_archive(archive_path, extract_dir):
             archive.extractall(extract_dir)
 
 
+def _backup_before_update(source_root, target):
+    stamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    backup_root = os.path.join(target, ".update_backups", stamp)
+    count = 0
+    for current, dirs, files in os.walk(source_root):
+        rel_dir = os.path.relpath(current, source_root)
+        dirs[:] = [name for name in dirs if name not in UPDATE_PRESERVED_NAMES]
+        for name in files:
+            if name in UPDATE_PRESERVED_NAMES or name.startswith("content.db"):
+                continue
+            source_file = os.path.join(current, name)
+            rel_path = name if rel_dir == "." else os.path.join(rel_dir, name)
+            target_file = os.path.join(target, rel_path)
+            if not os.path.isfile(target_file):
+                continue
+            backup_file = os.path.join(backup_root, rel_path)
+            os.makedirs(os.path.dirname(backup_file), exist_ok=True)
+            try:
+                shutil.copy2(target_file, backup_file)
+                count += 1
+            except OSError:
+                pass
+    return backup_root if count else ""
+
+
 def _apply_release_archive(archive_path, target_dir=None):
     target = os.path.abspath(target_dir or BASE_DIR)
     with tempfile.TemporaryDirectory(prefix="cc-update-") as extract_dir:
@@ -7162,6 +8670,7 @@ def _apply_release_archive(archive_path, target_dir=None):
         entries = [os.path.join(extract_dir, name) for name in os.listdir(extract_dir)]
         directories = [entry for entry in entries if os.path.isdir(entry)]
         source_root = directories[0] if len(entries) == 1 and len(directories) == 1 else extract_dir
+        backup_path = _backup_before_update(source_root, target)
 
         def ignore(_directory, names):
             ignored = set()
@@ -7177,6 +8686,7 @@ def _apply_release_archive(archive_path, target_dir=None):
             ignore=ignore,
             copy_function=shutil.copy2,
         )
+        return backup_path
 
 
 @app.route("/api/updates/check")
@@ -7235,6 +8745,67 @@ def api_updates_apply():
         "latest_version": latest_version,
         "restart_required": True,
         "message": f"Updated to v{latest_version}. Restart Content Calendar to load the new version.",
+    })
+
+
+_RESTART_STATE = {"pending": False}
+
+
+def _restart_process():
+    if os.environ.get("CONTENT_NO_SELF_RESTART", "").strip() in ("1", "true", "yes"):
+        return
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    try:
+        pid = os.getpid()
+        script = os.path.abspath(__file__)
+        helper = (
+            "import os, sys, time\n"
+            "pid = int(sys.argv[1])\n"
+            "script = sys.argv[2]\n"
+            "for _ in range(200):\n"
+            "    try:\n"
+            "        os.kill(pid, 0)\n"
+            "    except OSError:\n"
+            "        break\n"
+            "    time.sleep(0.1)\n"
+            "time.sleep(0.25)\n"
+            "os.chdir(os.path.dirname(script))\n"
+            "os.execv(sys.executable, [sys.executable, script])\n"
+        )
+        subprocess.Popen(
+            [sys.executable, "-c", helper, str(pid), script],
+            stdin=subprocess.DEVNULL,
+            close_fds=True,
+            start_new_session=True,
+        )
+        time.sleep(0.2)
+        os._exit(0)
+    except Exception:
+        try:
+            app.logger.exception("Self-restart failed")
+        except Exception:
+            pass
+
+
+def _schedule_server_restart(delay=0.9):
+    _RESTART_STATE["pending"] = True
+    timer = threading.Timer(delay, _restart_process)
+    timer.daemon = True
+    timer.start()
+
+
+@app.route("/api/system/restart", methods=["POST"])
+def api_system_restart():
+    if _RESTART_STATE["pending"]:
+        return jsonify({"ok": True, "restarting": True, "already": True})
+    _schedule_server_restart()
+    return jsonify({
+        "ok": True, "restarting": True,
+        "message": "Server is restarting. Reconnecting when it is back.",
     })
 
 

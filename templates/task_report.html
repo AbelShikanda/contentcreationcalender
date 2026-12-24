@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ task.title or 'Content report' }} — {{ brand.company_name or org.name }}</title>
+<style>
+  :root {
+    --brand: {{ brand.primary_color }};
+    --brand-2: {{ brand.secondary_color }};
+    --accent: {{ brand.accent_color }};
+    --ink: #1f2937;
+    --muted: #6b7280;
+    --line: #e2e8f0;
+    --soft: #f6f8fc;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    color: var(--ink);
+    background: #e9eef6;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  body.pdf { background: #fff; }
+  .screen-only { display: block; }
+  body.pdf .screen-only { display: none !important; }
+  .report-actionbar {
+    max-width: 1020px; margin: 16px auto 0; padding: 0 10px;
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  }
+  .report-actionbar a, .report-actionbar button {
+    display: inline-block; padding: 8px 14px; border-radius: 8px; border: 1px solid #cbd5e1;
+    background: #fff; color: #1f2937; text-decoration: none; font-weight: 600; font-size: 12px; cursor: pointer;
+  }
+  .report-actionbar .primary { background: var(--brand); color: #fff; border-color: var(--brand); }
+  .report-page {
+    max-width: 1020px; margin: 14px auto 40px; background: #fff; padding: 34px 42px;
+    border-radius: 12px; box-shadow: 0 12px 34px rgba(15, 23, 42, 0.12);
+  }
+  body.pdf .report-page { max-width: none; margin: 0; padding: 0; border-radius: 0; box-shadow: none; }
+  .report-header { border-bottom: 3px solid var(--brand); padding-bottom: 16px; margin-bottom: 18px; }
+  .brand-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  .brand-lockup { display: flex; align-items: center; gap: 12px; }
+  .brand-logo { max-height: 46px; max-width: 160px; object-fit: contain; }
+  .brand-name { font-size: 14px; font-weight: 700; color: var(--brand); letter-spacing: 0.02em; }
+  .eyebrow { display: block; font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+  .report-title { margin: 6px 0 2px; font-size: 24px; line-height: 1.2; color: var(--brand); }
+  .report-subtitle { margin: 0; font-size: 13px; color: var(--muted); }
+  .report-generated { text-align: right; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .meta-table { width: 100%; border-collapse: collapse; margin-top: 14px; }
+  .meta-table td { padding: 5px 10px 5px 0; vertical-align: top; border: 0; }
+  .meta-table .meta-label { display: block; font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }
+  .meta-table .meta-value { display: block; font-size: 12px; font-weight: 600; color: var(--ink); }
+  .section { margin-top: 20px; page-break-inside: avoid; break-inside: avoid; }
+  .section-title { margin: 0 0 8px; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--brand); }
+  .section-lead { margin: -4px 0 10px; font-size: 11px; color: var(--muted); }
+  .summary-box {
+    padding: 12px 14px; border-left: 4px solid var(--accent); border-radius: 0 8px 8px 0;
+    background: var(--soft); font-size: 12.5px; color: #334155;
+  }
+  .status-pill {
+    display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 10px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.04em; background: #eef2f7; color: #475569;
+  }
+  .status-pill.green { background: #dcfce7; color: #166534; }
+  .status-pill.amber { background: #fef3c7; color: #92400e; }
+  .status-pill.red { background: #fee2e2; color: #991b1b; }
+  .kpi-grid { width: 100%; border-collapse: separate; border-spacing: 8px; margin: 0 -8px; }
+  .kpi-grid td { width: 25%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; vertical-align: top; }
+  .kpi-label { display: block; font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .kpi-value { display: block; margin-top: 3px; font-size: 17px; font-weight: 700; color: var(--ink); }
+  .target-table { width: 100%; border-collapse: collapse; }
+  .target-table td { padding: 6px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .target-table td:last-child { text-align: right; font-weight: 600; white-space: nowrap; }
+  .bar-track { height: 8px; border-radius: 999px; background: #e8edf6; overflow: hidden; margin-top: 4px; }
+  .bar-fill { height: 8px; border-radius: 999px; background: var(--accent); }
+  .chart-block { margin: 10px 0 4px; }
+  .chart-caption { margin: 0 0 3px; font-size: 11px; font-weight: 700; color: #475569; }
+  .report-svg { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 8px; }
+  .data-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  .data-table th {
+    padding: 6px 7px; text-align: left; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.04em;
+    color: #fff; background: var(--brand);
+  }
+  .data-table td { padding: 6px 7px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .data-table tbody tr:nth-child(even) td { background: #fafbfe; }
+  .num { text-align: right; white-space: nowrap; }
+  .muted { color: var(--muted); }
+  .source-chip { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 9px; font-weight: 700; text-transform: uppercase; background: #eef2f7; color: #475569; }
+  .source-chip.api { background: #e0f2fe; color: #075985; }
+  .source-chip.manual { background: #fef3c7; color: #92400e; }
+  .observations { margin: 0; padding-left: 18px; }
+  .observations li { margin-bottom: 5px; }
+  .creative-box { padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .creative-content { margin: 0 0 10px; white-space: pre-wrap; font-family: inherit; font-size: 12px; color: #334155; }
+  .image-grid { width: 100%; border-collapse: separate; border-spacing: 10px; margin: 0 -10px; }
+  .image-grid td { width: 50%; vertical-align: top; border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: #fff; }
+  .image-grid img { width: 100%; height: auto; border-radius: 6px; display: block; }
+  .image-caption { margin-top: 6px; font-size: 11px; color: #475569; }
+  .two-col { width: 100%; border-collapse: collapse; }
+  .two-col > tbody > tr > td { width: 50%; vertical-align: top; padding: 0 8px 0 0; }
+  .two-col > tbody > tr > td:last-child { padding: 0 0 0 8px; }
+  .report-footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 10px; color: var(--muted); }
+  .report-footer p { margin: 3px 0; }
+  .empty-note { padding: 14px; border: 1px dashed #cbd5e1; border-radius: 8px; color: var(--muted); text-align: center; }
+  @page { size: A4; margin: 14mm 12mm; }
+  @media print {
+    body { background: #fff; }
+    .screen-only { display: none !important; }
+    .report-page { box-shadow: none; margin: 0; padding: 0; max-width: none; border-radius: 0; }
+  }
+</style>
+</head>
+<body class="{{ 'pdf' if pdf_mode else '' }}">
+<div class="screen-only report-actionbar">
+  <a class="primary" href="{{ url_for('task_report_pdf', org_id=org_id, task_id=task_id) }}">Download PDF</a>
+  <a href="{{ url_for('task_report_xlsx', org_id=org_id, task_id=task_id) }}">Download Excel</a>
+  <button type="button" onclick="window.print()">Print / Save PDF</button>
+  <a href="{{ url_for('monthly_calendar', org_id=org_id) }}">Back to calendar</a>
+</div>
+
+<div class="report-page">
+  <header class="report-header">
+    <div class="brand-row">
+      <div>
+        <div class="brand-lockup">
+          {% if brand.logo_url %}<img class="brand-logo" src="{{ brand.logo_url }}" alt="{{ brand.company_name }} logo">{% endif %}
+          <span class="brand-name">{{ brand.company_name or org.name }}</span>
+        </div>
+        <h1 class="report-title">{{ task.title or (task.platform_name ~ ' content') }}</h1>
+        <p class="report-subtitle">Content Performance Report</p>
+      </div>
+      <div class="report-generated">
+        <span class="eyebrow">Prepared</span>
+        <div>{{ generated_at }}</div>
+        <div>Report period: {{ window_label }}</div>
+      </div>
+    </div>
+    <table class="meta-table">
+      <tr>
+        <td><span class="meta-label">Platform</span><span class="meta-value">{{ task.platform_name or '—' }}{% if task.platform_format %} · {{ task.platform_format }}{% endif %}</span></td>
+        <td><span class="meta-label">Publish date</span><span class="meta-value">{{ task.task_date or '—' }}</span></td>
+        <td><span class="meta-label">Boost window</span><span class="meta-value">{{ window_label }}</span></td>
+        <td><span class="meta-label">Objective</span><span class="meta-value">{{ boost.objective or '—' }}</span></td>
+        <td><span class="meta-label">Data source</span><span class="meta-value">{{ source_label }}</span></td>
+        <td><span class="meta-label">Boost status</span><span class="meta-value"><span class="status-pill {{ status.tone }}">{{ status.label }}</span></span></td>
+      </tr>
+      {% if task.idea_pillar or task.idea_campaign %}
+      <tr>
+        {% if task.idea_pillar %}<td><span class="meta-label">Pillar</span><span class="meta-value">{{ task.idea_pillar }}</span></td>{% endif %}
+        {% if task.idea_campaign %}<td><span class="meta-label">Campaign</span><span class="meta-value">{{ task.idea_campaign }}</span></td>{% endif %}
+      </tr>
+      {% endif %}
+    </table>
+  </header>
+
+  <section class="section">
+    <h2 class="section-title">Executive summary</h2>
+    <div class="summary-box">{{ summary_text }}</div>
+  </section>
+
+  <section class="section">
+    <h2 class="section-title">Key performance indicators</h2>
+    {% if snapshot.has_data %}
+    <table class="kpi-grid">
+      {% for row in kpi_cards|batch(4) %}
+      <tr>
+        {% for card in row %}
+        <td><span class="kpi-label">{{ card.label }}</span><span class="kpi-value">{{ card.display }}</span></td>
+        {% endfor %}
+        {% for _ in range(4 - row|length) %}<td></td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <div class="empty-note">No performance data has been recorded for this content yet.</div>
+    {% endif %}
+  </section>
+
+  {% if targets %}
+  <section class="section">
+    <h2 class="section-title">Delivery against targets</h2>
+    <table class="target-table">
+      {% for item in targets %}
+      <tr>
+        <td>
+          <strong>{{ item.label }}</strong>
+          <div class="muted">{{ item.display }}</div>
+          <div class="bar-track"><div class="bar-fill" style="width: {{ [[item.bar_pct|default(0), 0]|max, 100]|min }}%"></div></div>
+        </td>
+        <td>{{ item.pct|pctfmt if item.pct is not none else '—' }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </section>
+  {% endif %}
+
+  {% if snapshot.has_data %}
+  <section class="section">
+    <h2 class="section-title">Performance over time</h2>
+    <div class="chart-block">{{ charts.line|safe }}</div>
+    <div class="chart-block">{{ charts.bars|safe }}</div>
+  </section>
+  {% endif %}
+
+  <table class="two-col">
+    <tr>
+      <td>
+        {% if actions|selectattr('value')|list %}
+        <section class="section">
+          <h2 class="section-title">Engagement &amp; messaging actions</h2>
+          <div class="chart-block">{{ charts.actions|safe }}</div>
+        </section>
+        {% endif %}
+      </td>
+      <td>
+        {% if placements %}
+        <section class="section">
+          <h2 class="section-title">Placement breakdown</h2>
+          <div class="chart-block">{{ charts.placements|safe }}</div>
+        </section>
+        {% endif %}
+      </td>
+    </tr>
+  </table>
+
+  {% if history %}
+  <section class="section">
+    <h2 class="section-title">Performance history</h2>
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Date</th><th>Source</th><th class="num">Spend</th><th class="num">Impr.</th>
+          <th class="num">Reach</th><th class="num">Clicks</th><th class="num">Eng.</th>
+          <th class="num">Msgs</th><th class="num">WhatsApp</th><th class="num">Conv.</th><th>Notes</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in history %}
+        <tr>
+          <td>{{ row.date or '—' }}</td>
+          <td><span class="source-chip {{ 'api' if row.source == 'api' else 'manual' }}">{{ 'API' if row.source == 'api' else 'Manual' }}</span></td>
+          <td class="num">{{ row.spend|moneyfmt(currency) }}</td>
+          <td class="num">{{ row.impressions|numfmt }}</td>
+          <td class="num">{{ row.reach|numfmt }}</td>
+          <td class="num">{{ row.clicks|numfmt }}</td>
+          <td class="num">{{ row.engagements|numfmt }}</td>
+          <td class="num">{{ row.messages_started|numfmt }}</td>
+          <td class="num">{{ row.whatsapp_conversations|numfmt }}</td>
+          <td class="num">{{ row.conversions|numfmt }}</td>
+          <td>{{ row.notes or '' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+
+  <section class="section">
+    <h2 class="section-title">Key observations</h2>
+    <ul class="observations">
+      {% for observation in observations %}<li>{{ observation }}</li>{% endfor %}
+    </ul>
+  </section>
+
+  <section class="section">
+    <h2 class="section-title">Creative &amp; context</h2>
+    <div class="creative-box">
+      {% set content_text = task.content or '' %}
+      {% if content_text %}<pre class="creative-content">{{ content_text[:1400] }}{% if content_text|length > 1400 %}…{% endif %}</pre>{% endif %}
+      {% if task.link %}<p><strong>Reference:</strong> {{ task.link }}</p>{% endif %}
+      {% if boost.objective %}<p><strong>Boost objective:</strong> {{ boost.objective }}</p>{% endif %}
+      {% if task.notes %}<p><strong>Internal notes:</strong> {{ task.notes }}</p>{% endif %}
+      {% if not task.content and not task.link %}<p class="muted">No creative copy or reference link recorded.</p>{% endif %}
+    </div>
+  </section>
+
+  {% if images %}
+  <section class="section">
+    <h2 class="section-title">Images &amp; creative</h2>
+    <table class="image-grid">
+      {% for row in images|batch(2) %}
+      <tr>
+        {% for image in row %}
+        <td>
+          {% set src = image.data_uri if pdf_mode and image.data_uri else image.view_url %}
+          {% if src %}<img src="{{ src }}" alt="{{ image.caption or image.original_filename or 'Attached image' }}">{% endif %}
+          <div class="image-caption">{{ image.caption or image.original_filename or 'Attached image' }}</div>
+        </td>
+        {% endfor %}
+        {% for _ in range(2 - row|length) %}<td></td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </table>
+  </section>
+  {% endif %}
+
+  <footer class="report-footer">
+    <p><strong>Data notes:</strong> API-synced figures come from Meta Ads insights. Manual entries are self-reported check-ins and are never summed with API-synced data. Message and WhatsApp metrics are conversation starts, not inbox content.</p>
+    <p>Generated by {{ brand.company_name or org.name }} · {{ generated_at }} · {{ source_label }}{% if boost.last_synced_at %} · Last sync {{ boost.last_synced_at }}{% endif %}</p>
+  </footer>
+</div>
+</body>
+</html>

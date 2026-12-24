@@ -240,6 +240,25 @@
             {% endfor %}
           </div>
         </section>
+        <section class="settings-card" id="meta-performance-integration">
+          <div class="settings-card-head">
+            <div><span class="ws-eyebrow">Advertising</span><h3>Meta Ads performance</h3></div>
+            <span class="ws-status {{ 'level-green' if performance_integration.connected else 'level-muted' }}" id="meta-integration-status">{{ 'Connected' if performance_integration.connected else 'Not configured' }}</span>
+          </div>
+          <p class="settings-note">Pull boosted post performance from the Meta Marketing API. The token is stored encrypted and never shown. A long-lived system-user token with <code>ads_read</code> and your ad account ID are required.</p>
+          <div class="settings-form-grid">
+            <label class="ws-field"><span>Ad account ID</span><input type="text" id="meta-account-id" value="{{ performance_integration.account_id }}" placeholder="act_1234567890" autocomplete="off"><small>Accepts digits or act_ prefix.</small></label>
+            <label class="ws-field"><span>Currency</span><input type="text" id="meta-currency" value="{{ performance_integration.currency }}" placeholder="USD" maxlength="8"></label>
+            <label class="ws-field settings-field-full"><span>Access token</span><input type="password" id="meta-access-token" autocomplete="new-password" placeholder="{{ performance_integration.token_hint or 'Paste Meta access token' }}"><small>{{ 'A token is stored. Paste a new value to replace it.' if performance_integration.connected else 'Stored encrypted in the local database.' }}</small></label>
+            <label class="settings-toggle-row settings-field-full"><span><strong>Remove stored token</strong><small>Clear the encrypted Meta token when saving.</small></span><input type="checkbox" id="meta-clear-token" class="settings-toggle"></label>
+            <div class="settings-actions-row settings-field-full">
+              <button type="button" class="ws-btn ws-btn-primary" id="meta-save-integration">Save integration</button>
+              <button type="button" class="ws-btn ws-btn-ghost" id="meta-test-integration">Test connection</button>
+              <button type="button" class="ws-btn ws-btn-ghost" id="meta-sync-all">Sync linked tasks</button>
+              <span class="settings-note" id="meta-integration-result">{% if performance_integration.account_name %}{{ performance_integration.account_name }} · {% endif %}{% if performance_integration.last_sync_at %}Last sync {{ performance_integration.last_sync_at[:16] }}{% endif %}{% if performance_integration.last_error %} · {{ performance_integration.last_error }}{% endif %}</span>
+            </div>
+          </div>
+        </section>
         <section class="settings-card">
           <div class="settings-card-head"><div><span class="ws-eyebrow">Intelligence</span><h3>Collection sources</h3></div><a class="ws-text-link" href="{{ url_for('intelligence', org_id=org_id) }}">Open intelligence</a></div>
           <div class="settings-integration-grid">
@@ -421,7 +440,19 @@
             <button type="button" class="ws-btn ws-btn-primary" id="settings-apply-update" data-updates-apply hidden>Update now</button>
             <a class="ws-btn ws-btn-ghost" id="settings-update-release-link" data-updates-release-link href="https://github.com/AbelShikanda/contentcreationcalender/releases" target="_blank" rel="noopener">Release notes</a>
           </div>
-          <p class="settings-note">After an update is installed, close and reopen the app (or restart the server) to load the new version.</p>
+          <p class="settings-note">After an update is installed, use <strong>Restart server &amp; app</strong> below to load the new version.</p>
+        </section>
+        <section class="settings-card" id="settings-server-card">
+          <div class="settings-card-head">
+            <div><span class="ws-eyebrow">Runtime</span><h3>Server control</h3></div>
+            <span class="ws-status level-green" id="settings-server-status">Running</span>
+          </div>
+          <p class="settings-note">Restart the local Flask server and reload the application without closing your desktop window. Your database, uploads and settings are preserved. This page reconnects automatically when the server is back.</p>
+          <p class="settings-note" id="settings-restart-message"></p>
+          <div class="settings-actions-row">
+            <button type="button" class="ws-btn ws-btn-primary" id="settings-restart-server">Restart server &amp; app</button>
+            <a class="ws-btn ws-btn-ghost" id="settings-restart-manual-link" href="{{ url_for('settings_page', org_id=org_id) }}#updates" hidden>Reload page</a>
+          </div>
         </section>
       </section>
 

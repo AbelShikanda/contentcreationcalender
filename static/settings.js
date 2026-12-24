@@ -674,6 +674,165 @@
     };
   }
 
+  function bindMetaPerformance() {
+    const saveBtn = document.getElementById('meta-save-integration');
+    const testBtn = document.getElementById('meta-test-integration');
+    const syncBtn = document.getElementById('meta-sync-all');
+    const statusEl = document.getElementById('meta-integration-status');
+    const resultEl = document.getElementById('meta-integration-result');
+    if (!saveBtn && !testBtn && !syncBtn) return;
+
+    function currentPayload() {
+      return {
+        account_id: (document.getElementById('meta-account-id') || {}).value || '',
+        currency: (document.getElementById('meta-currency') || {}).value || '',
+        access_token: (document.getElementById('meta-access-token') || {}).value || '',
+        clear_token: !!(document.getElementById('meta-clear-token') || {}).checked,
+      };
+    }
+
+    function renderIntegration(integration, extra) {
+      if (statusEl && integration) {
+        statusEl.textContent = integration.connected ? 'Connected' : 'Not configured';
+        statusEl.className = 'ws-status ' + (integration.connected ? 'level-green' : 'level-muted');
+      }
+      if (resultEl) {
+        const bits = [];
+        if (extra) bits.push(extra);
+        if (integration && integration.account_name) bits.push(integration.account_name);
+        if (integration && integration.last_sync_at) bits.push('Last sync ' + integration.last_sync_at.slice(0, 16));
+        if (integration && integration.last_error) bits.push(integration.last_error);
+        resultEl.textContent = bits.join(' · ');
+      }
+    }
+
+    if (saveBtn) saveBtn.addEventListener('click', async () => {
+      saveBtn.disabled = true;
+      try {
+        const result = await api('/api/orgs/' + SETTINGS_ORG_ID + '/performance-integration', 'POST', currentPayload());
+        renderIntegration(result.integration, 'Saved');
+        const tokenInput = document.getElementById('meta-access-token');
+        if (tokenInput) tokenInput.value = '';
+        if (document.getElementById('meta-clear-token')) document.getElementById('meta-clear-token').checked = false;
+        toast('Meta performance integration saved.');
+      } catch (error) {
+        toast(error.message || 'Could not save Meta integration.', 'error');
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+
+    if (testBtn) testBtn.addEventListener('click', async () => {
+      testBtn.disabled = true;
+      try {
+        const payload = currentPayload();
+        const result = await api('/api/orgs/' + SETTINGS_ORG_ID + '/performance-integration/test', 'POST', {
+          account_id: payload.account_id, access_token: payload.access_token,
+        });
+        renderIntegration(result.integration, 'Connection OK: ' + ((result.account && (result.account.name || result.account.id)) || 'account verified'));
+        toast('Meta connection successful.');
+      } catch (error) {
+        toast(error.message || 'Meta connection failed.', 'error');
+        if (resultEl) resultEl.textContent = error.message || 'Meta connection failed.';
+      } finally {
+        testBtn.disabled = false;
+      }
+    });
+
+    if (syncBtn) syncBtn.addEventListener('click', async () => {
+      syncBtn.disabled = true;
+      syncBtn.textContent = 'Syncing…';
+      try {
+        const result = await api('/api/orgs/' + SETTINGS_ORG_ID + '/performance-integration/sync', 'POST');
+        const rows = result.results || [];
+        const okCount = rows.filter((item) => item.ok).length;
+        const failed = rows.filter((item) => !item.ok);
+        renderIntegration(result.integration, rows.length
+          ? 'Synced ' + okCount + ' of ' + rows.length + ' linked task(s)' + (failed.length ? ' · ' + failed[0].error : '')
+          : 'No linked Meta ad tasks to sync');
+        toast(rows.length ? 'Synced ' + okCount + ' of ' + rows.length + ' linked task(s).' : 'No linked Meta ad tasks to sync.');
+      } catch (error) {
+        toast(error.message || 'Sync failed.', 'error');
+      } finally {
+        syncBtn.disabled = false;
+        syncBtn.textContent = 'Sync linked tasks';
+      }
+    });
+  }
+
+  function bindServerRestart() {
+    const button = document.getElementById('settings-restart-server');
+    if (!button) return;
+    const statusEl = document.getElementById('settings-server-status');
+    const messageEl = document.getElementById('settings-restart-message');
+    const manualLink = document.getElementById('settings-restart-manual-link');
+
+    function sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    async function waitForServerAndReload() {
+      if (manualLink) manualLink.hidden = true;
+      await sleep(1300);
+      const deadline = Date.now() + 25000;
+      while (Date.now() < deadline) {
+        try {
+          const response = await fetch('/api/health?t=' + Date.now(), { cache: 'no-store' });
+          if (response.ok) {
+            if (messageEl) messageEl.textContent = 'Server restarted. Reloading…';
+            if (statusEl) {
+              statusEl.textContent = 'Restarted';
+              statusEl.className = 'ws-status level-green';
+            }
+            await sleep(350);
+            const nextUrl = new URL(window.location.href);
+            nextUrl.searchParams.set('restarted', String(Date.now()));
+            window.location.replace(nextUrl.toString());
+            return;
+          }
+        } catch (error) {
+          // Expected while the server process is being replaced.
+        }
+        await sleep(500);
+      }
+      if (statusEl) {
+        statusEl.textContent = 'Restart timed out';
+        statusEl.className = 'ws-status level-high';
+      }
+      if (messageEl) messageEl.textContent = 'The server did not come back within 25 seconds. Check the server log or reload manually.';
+      if (manualLink) manualLink.hidden = false;
+      button.disabled = false;
+      button.textContent = 'Restart server & app';
+    }
+
+    button.addEventListener('click', async () => {
+      const confirmed = confirm(
+        'Restart the local server and reload the application? ' +
+        'The app will be briefly unavailable. Your data is preserved.'
+      );
+      if (!confirmed) return;
+      button.disabled = true;
+      button.textContent = 'Restarting…';
+      if (statusEl) {
+        statusEl.textContent = 'Restarting…';
+        statusEl.className = 'ws-status level-medium';
+      }
+      if (messageEl) messageEl.textContent = 'Waiting for the server to restart…';
+      try {
+        await api('/api/system/restart', 'POST');
+        await waitForServerAndReload();
+      } catch (error) {
+        if (messageEl) messageEl.textContent = error.message || 'Restart request failed.';
+        if (statusEl) {
+          statusEl.textContent = 'Restart failed';
+          statusEl.className = 'ws-status level-high';
+        }
+        button.disabled = false;
+        button.textContent = 'Restart server & app';
+      }
+    });
+  }
+
   function bind() {
     forms.forEach((form) => initial.set(form, captureKey(form)));
     navLinks.forEach((link) => link.addEventListener('click', () => setSection(link.dataset.settingsTarget)));
@@ -723,7 +882,9 @@
     bindColorControls();
     bindPillars();
     bindLlm();
+    bindMetaPerformance();
     bindUpdates();
+    bindServerRestart();
     updateBrandPreview();
     const initialSection = (location.hash || '').replace('#', '');
     setSection(help[initialSection] ? initialSection : 'profile', true);

@@ -20,7 +20,8 @@ touchpoints — managed from a single workspace.
 - **Organizations and context** — separate brands, audiences, and knowledge bases.
 - **Ideas workspace** — capture, review, and promote ideas into content.
 - **Platform operations** — manage channels, formats, and repurposing rules.
-- **Metrics** — track output and workflow progress.
+- **Metrics** — track workflow progress plus manual or Meta-synced post performance.
+- **Per-task performance reports** — boost tracking, image attachments, client-ready HTML, PDF and Excel reports.
 - **LLM-assisted drafting** — generate and refine content packages with configurable providers.
 
 ## Showcase
@@ -69,8 +70,10 @@ Open **Settings → Updates** to see the installed version, check GitHub Release
 newer version, and install it only when you click **Update now**. When a newer release
 is available, an update pill appears in the top bar and a one-time notification is shown.
 
-Updates preserve `content.db`, `uploads/`, and `.secret_key`. Restart the app after
-installing an update so the new server code is loaded.
+Updates preserve `content.db`, `uploads/`, and `.secret_key`. Open **Settings → Updates**
+and click **Restart server & app** after installing an update (or whenever new code needs
+to be loaded). The app restarts itself and reconnects automatically without closing the
+desktop window.
 
 ## Documentation
 
@@ -83,6 +86,7 @@ Guides live in [`doc/`](doc/):
 - [Repurposing Matrix](doc/REPURPOSING_MATRIX.md)
 - [Style Guide](doc/STYLE_GUIDE.md)
 - [LLM Setup](doc/LLM_SETUP.md)
+- [Task Performance & Reports](doc/PERFORMANCE.md)
 
 ## Project structure
 

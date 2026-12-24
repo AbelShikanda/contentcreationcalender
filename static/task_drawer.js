@@ -318,6 +318,7 @@ function resetEditorUi() {
     $('media-concept').className = 'media-concept editor-empty';
     $('media-concept').textContent = 'No generated media concept yet.';
   }
+  resetPerformanceUi();
 }
 
 function openTaskDrawer(taskId) {
@@ -361,6 +362,7 @@ function openTaskDrawer(taskId) {
       resetEditorUi();
       setSnapshot();
       loadRevisions(data.id);
+      loadPerformance(data.id);
       loadDayTaskTimes(data.task_date, true);
       showDrawer();
     })
@@ -426,6 +428,7 @@ function switchEditorTab(name) {
   });
   if (name === 'media') updateMediaPreview();
   if (name === 'revisions') renderRevisions();
+  if (name === 'performance') renderPerformance();
 }
 
 function toggleScheduleMenu(event) {
@@ -980,6 +983,463 @@ function drawerFocusable() {
     .filter(function (el) { return el.offsetParent !== null; });
 }
 
+let currentPerformance = null;
+let performanceLoadToken = 0;
+const PERF_ENTRY_FIELDS = {
+  entry_date: 'perf-entry-date', spend: 'perf-spend', impressions: 'perf-impressions',
+  reach: 'perf-reach', clicks: 'perf-clicks', link_clicks: 'perf-link-clicks',
+  reactions: 'perf-reactions', comments: 'perf-comments', shares: 'perf-shares',
+  saves: 'perf-saves', video_views: 'perf-video-views',
+  messages_started: 'perf-messages-started', whatsapp_conversations: 'perf-whatsapp',
+  leads: 'perf-leads', conversions: 'perf-conversions', revenue: 'perf-revenue',
+  notes: 'perf-notes'
+};
+
+function perfEsc(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function perfNum(value) {
+  if (value == null || value === '') return '—';
+  const n = Number(value);
+  return isNaN(n) ? '—' : n.toLocaleString();
+}
+function perfMoney(value, currency) {
+  if (value == null || value === '') return '—';
+  const n = Number(value);
+  if (isNaN(n)) return '—';
+  return (currency ? currency + ' ' : '') + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function perfPct(value) {
+  if (value == null || value === '') return '—';
+  const n = Number(value);
+  return isNaN(n) ? '—' : n.toFixed(1) + '%';
+}
+function perfToast(message, kind) {
+  if (typeof showToast === 'function') showToast(message, kind || 'success');
+  else showInfoModal(message);
+}
+
+function clearPerformanceEntryForm() {
+  Object.keys(PERF_ENTRY_FIELDS).forEach(function (key) {
+    const el = $(PERF_ENTRY_FIELDS[key]);
+    if (!el) return;
+    el.value = key === 'entry_date' ? todayIso : '';
+  });
+  if ($('perf-entry-id')) $('perf-entry-id').value = '';
+  if ($('perf-save-entry')) $('perf-save-entry').textContent = 'Save snapshot';
+  if ($('perf-cancel-edit')) $('perf-cancel-edit').hidden = true;
+}
+
+function resetPerformanceUi() {
+  currentPerformance = null;
+  performanceLoadToken += 1;
+  clearPerformanceEntryForm();
+  if ($('perf-upload-error')) $('perf-upload-error').textContent = '';
+  if ($('perf-history')) $('perf-history').innerHTML = '<div class="editor-empty">No performance records yet.</div>';
+  if ($('perf-summary-cards')) $('perf-summary-cards').innerHTML = '';
+  if ($('perf-targets')) $('perf-targets').innerHTML = '';
+  if ($('perf-image-gallery')) $('perf-image-gallery').innerHTML = '<div class="editor-empty">No images attached yet.</div>';
+  if ($('perf-history-count')) $('perf-history-count').textContent = '0 records';
+}
+
+function fillPerformanceEntry(entry) {
+  Object.keys(PERF_ENTRY_FIELDS).forEach(function (key) {
+    const el = $(PERF_ENTRY_FIELDS[key]);
+    if (!el) return;
+    const value = entry[key];
+    el.value = value == null ? '' : value;
+  });
+  if ($('perf-entry-id')) $('perf-entry-id').value = entry.id || '';
+  if ($('perf-save-entry')) $('perf-save-entry').textContent = 'Update snapshot';
+  if ($('perf-cancel-edit')) $('perf-cancel-edit').hidden = false;
+}
+
+function renderPerformance() {
+  const data = currentPerformance;
+  if (!data) return;
+  const profile = data.profile || {};
+  const summary = data.summary || {};
+  const metrics = summary.metrics || {};
+  const integration = data.integration || {};
+  const currency = integration.currency || profile.currency || '';
+  const sourceNote = $('perf-source-note');
+  if (sourceNote) {
+    if (summary.has_data) {
+      sourceNote.textContent = summary.source === 'api'
+        ? 'API-synced from Meta Ads insights' + (profile.last_synced_at ? ' · last sync ' + profile.last_synced_at : '')
+        : 'Manual check-ins · ' + (summary.history || []).length + ' record(s)';
+    } else {
+      sourceNote.textContent = 'No performance data yet. Log a manual update or link a Meta ad.';
+    }
+  }
+  const status = summary.status || {};
+  const statusBadge = $('perf-status-badge');
+  if (statusBadge) {
+    statusBadge.textContent = status.label || 'Not set';
+    statusBadge.className = 'ws-status ' + (status.tone === 'green' ? 'level-green' : (status.tone === 'red' ? 'level-red' : 'level-muted'));
+    statusBadge.title = status.detail || '';
+  }
+  if ($('perf-open-report')) $('perf-open-report').href = data.report_url || '#';
+  if ($('perf-download-pdf')) $('perf-download-pdf').href = data.pdf_url || '#';
+  if ($('perf-download-xlsx')) $('perf-download-xlsx').href = data.xlsx_url || '#';
+  const syncNote = $('perf-sync-note');
+  if (syncNote) {
+    if (integration.connected) {
+      const account = integration.account_name || integration.account_id || 'Meta account';
+      syncNote.textContent = 'Meta connected · ' + account + ' · last sync: ' + (profile.last_synced_at || 'never');
+    } else {
+      syncNote.textContent = 'Connect Meta in Settings to sync boosted ad insights.';
+    }
+    if (profile.external_ad_id && integration.connected) syncNote.textContent += ' · Ad ID ' + profile.external_ad_id;
+    if (profile.sync_error) syncNote.textContent += ' · Sync issue: ' + profile.sync_error;
+  }
+  const cards = [];
+  cards.push(['Spend', perfMoney(metrics.spend, currency)]);
+  cards.push(['Impressions', perfNum(metrics.impressions)]);
+  cards.push(['Reach', perfNum(metrics.reach)]);
+  cards.push(['Clicks', perfNum(metrics.clicks)]);
+  cards.push(['CTR', perfPct(metrics.ctr)]);
+  cards.push(['Engagements', perfNum(metrics.engagements)]);
+  cards.push(['Engagement rate', perfPct(metrics.engagement_rate)]);
+  if (metrics.spend) {
+    cards.push(['CPC', perfMoney(metrics.cpc, currency)]);
+    cards.push(['CPM', perfMoney(metrics.cpm, currency)]);
+  }
+  if (metrics.messages_started) cards.push(['Messages started', perfNum(metrics.messages_started)]);
+  if (metrics.whatsapp_conversations) cards.push(['WhatsApp conversations', perfNum(metrics.whatsapp_conversations)]);
+  if (metrics.leads) cards.push(['Leads', perfNum(metrics.leads)]);
+  if (metrics.conversions) cards.push(['Conversions', perfNum(metrics.conversions)]);
+  if (metrics.revenue) cards.push(['Revenue', perfMoney(metrics.revenue, currency)]);
+  if (metrics.roas != null) cards.push(['ROAS', Number(metrics.roas).toFixed(2) + 'x']);
+  const cardsEl = $('perf-summary-cards');
+  if (cardsEl) {
+    cardsEl.innerHTML = cards.map(function (item) {
+      return '<div class="perf-card"><span>' + perfEsc(item[0]) + '</span><strong>' + perfEsc(item[1]) + '</strong></div>';
+    }).join('');
+  }
+  const targetsEl = $('perf-targets');
+  if (targetsEl) {
+    targetsEl.innerHTML = (summary.targets || []).map(function (item) {
+      return '<div class="perf-target"><div class="perf-target-head"><span>' + perfEsc(item.label) + '</span><strong>' + perfEsc(item.display) + ' · ' + perfPct(item.pct) + '</strong></div><div class="perf-bar"><span style="width:' + Math.max(0, Math.min(100, Number(item.bar_pct) || 0)) + '%"></span></div></div>';
+    }).join('');
+  }
+  const boostFields = {
+    'perf-objective': profile.objective || '',
+    'perf-manual-status': profile.manual_status || '',
+    'perf-start-date': profile.start_date || '',
+    'perf-end-date': profile.end_date || '',
+    'perf-budget': profile.budget != null ? profile.budget : '',
+    'perf-currency': profile.currency || integration.currency || '',
+    'perf-target-metric': profile.target_metric || '',
+    'perf-target-value': profile.target_value != null ? profile.target_value : '',
+    'perf-external-ad-id': profile.external_ad_id || ''
+  };
+  Object.keys(boostFields).forEach(function (id) {
+    const el = $(id);
+    if (el) el.value = boostFields[id];
+  });
+  if ($('perf-tracking-ended')) $('perf-tracking-ended').checked = !!profile.tracking_ended;
+
+  const rows = [];
+  (data.entries || []).forEach(function (entry) {
+    rows.push(Object.assign({}, entry, {
+      delayDate: entry.entry_date || (entry.recorded_at || '').slice(0, 10), isManual: true
+    }));
+  });
+  ((summary.history || []).filter(function (item) { return item.source === 'api'; })).forEach(function (item) {
+    rows.push(Object.assign({}, item, { delayDate: item.date || '', isManual: false }));
+  });
+  rows.sort(function (a, b) {
+    const dateCompare = String(b.delayDate || '').localeCompare(String(a.delayDate || ''));
+    return dateCompare !== 0 ? dateCompare : Number(b.id || 0) - Number(a.id || 0);
+  });
+  const historyEl = $('perf-history');
+  if ($('perf-history-count')) {
+    $('perf-history-count').textContent = rows.length + ' record' + (rows.length === 1 ? '' : 's');
+  }
+  if (historyEl) {
+    if (!rows.length) {
+      historyEl.innerHTML = '<div class="editor-empty">No performance records yet.</div>';
+    } else {
+      historyEl.innerHTML = rows.map(function (row) {
+        const actions = row.isManual
+          ? '<button type="button" class="editor-text-btn" data-perf-edit="' + row.id + '">Edit</button>' +
+            '<button type="button" class="editor-text-btn perf-danger" data-perf-delete="' + row.id + '">Delete</button>'
+          : '';
+        const notes = row.notes ? '<small class="perf-history-note">' + perfEsc(row.notes) + '</small>' : '';
+        return '<div class="perf-history-row">' +
+          '<div class="perf-history-main"><strong>' + perfEsc(row.delayDate || '—') + '</strong>' +
+          '<span class="perf-source-chip ' + (row.isManual ? 'is-manual' : 'is-api') + '">' +
+          (row.isManual ? 'Manual' : 'API') + '</span>' +
+          '<span>Spend ' + perfEsc(perfMoney(row.spend, currency)) + '</span>' +
+          '<span>Impr ' + perfEsc(perfNum(row.impressions)) + '</span>' +
+          '<span>Reach ' + perfEsc(perfNum(row.reach)) + '</span>' +
+          '<span>Clicks ' + perfEsc(perfNum(row.clicks)) + '</span>' +
+          '<span>Eng ' + perfEsc(perfNum(row.engagements)) + '</span>' +
+          (row.messages_started ? '<span>Msgs ' + perfEsc(perfNum(row.messages_started)) + '</span>' : '') +
+          (row.whatsapp_conversations ? '<span>WA ' + perfEsc(perfNum(row.whatsapp_conversations)) + '</span>' : '') +
+          (row.conversions ? '<span>Conv ' + perfEsc(perfNum(row.conversions)) + '</span>' : '') +
+          '</div>' + notes + '<div class="perf-history-actions">' + actions + '</div></div>';
+      }).join('');
+      historyEl.querySelectorAll('[data-perf-edit]').forEach(function (button) {
+        button.addEventListener('click', function () {
+          const entry = (data.entries || []).find(function (item) {
+            return String(item.id) === String(button.dataset.perfEdit);
+          });
+          if (entry) {
+            fillPerformanceEntry(entry);
+            switchEditorTab('performance');
+            if ($('perf-spend')) $('perf-spend').focus();
+          }
+        });
+      });
+      historyEl.querySelectorAll('[data-perf-delete]').forEach(function (button) {
+        button.addEventListener('click', function () { deletePerformanceEntry(button.dataset.perfDelete); });
+      });
+    }
+  }
+  renderPerformanceImages(data.images || []);
+}
+
+function renderPerformanceImages(images) {
+  const gallery = $('perf-image-gallery');
+  if (!gallery) return;
+  gallery.innerHTML = '';
+  if (!images.length) {
+    gallery.innerHTML = '<div class="editor-empty">No images attached yet.</div>';
+    return;
+  }
+  images.forEach(function (image) {
+    const figure = document.createElement('figure');
+    figure.className = 'perf-image-card';
+    const preview = document.createElement('img');
+    preview.src = image.view_url;
+    preview.alt = image.caption || image.original_filename || 'Performance image';
+    preview.loading = 'lazy';
+    figure.appendChild(preview);
+    const caption = document.createElement('input');
+    caption.type = 'text';
+    caption.className = 'editor-input perf-image-caption';
+    caption.placeholder = 'Caption';
+    caption.maxLength = 240;
+    caption.value = image.caption || '';
+    caption.addEventListener('change', function () { updatePerformanceImage(image.id, { caption: caption.value }); });
+    figure.appendChild(caption);
+    const controls = document.createElement('div');
+    controls.className = 'perf-image-controls';
+    const includeLabel = document.createElement('label');
+    includeLabel.className = 'perf-check';
+    const include = document.createElement('input');
+    include.type = 'checkbox';
+    include.checked = !!image.include_in_report;
+    include.addEventListener('change', function () { updatePerformanceImage(image.id, { include_in_report: include.checked }); });
+    includeLabel.appendChild(include);
+    includeLabel.appendChild(document.createTextNode(' Include in report'));
+    controls.appendChild(includeLabel);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'editor-text-btn perf-danger';
+    remove.textContent = 'Delete';
+    remove.addEventListener('click', function () { deletePerformanceImage(image.id); });
+    controls.appendChild(remove);
+    figure.appendChild(controls);
+    gallery.appendChild(figure);
+  });
+}
+
+async function fetchPerformance(taskId, autoSync) {
+  if (!taskId) return;
+  const token = ++performanceLoadToken;
+  try {
+    const resp = await fetch('/api/task/' + taskId + '/performance');
+    const data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+    if (token !== performanceLoadToken) return;
+    currentPerformance = data;
+    renderPerformance();
+    if (autoSync && data.sync_due) syncPerformance(true);
+  } catch (err) {
+    if (token !== performanceLoadToken) return;
+    if ($('perf-source-note')) $('perf-source-note').textContent = 'Performance data could not be loaded: ' + (err.message || 'unknown error');
+  }
+}
+
+function loadPerformance(taskId) {
+  clearPerformanceEntryForm();
+  return fetchPerformance(taskId, true);
+}
+
+async function syncPerformance(silent) {
+  if (!currentTaskId) return;
+  const button = $('perf-sync-now');
+  if (button) { button.disabled = true; button.textContent = 'Syncing…'; }
+  try {
+    const resp = await fetch('/api/task/' + currentTaskId + '/performance/sync', { method: 'POST' });
+    const data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+    if (data.performance) {
+      currentPerformance = data.performance;
+      renderPerformance();
+    }
+    if (!silent) perfToast('Meta performance synced');
+    if (data.sync && data.sync.skipped && !silent) perfToast('Boost is inactive; tracking is in post-end window or already stopped.');
+  } catch (err) {
+    if (!silent) showInfoModal(err.message || 'Sync failed');
+    else if ($('perf-sync-note')) $('perf-sync-note').textContent = (($('perf-sync-note').textContent || '') + ' · Auto-sync failed: ' + (err.message || 'unknown error'));
+  } finally {
+    if (button) { button.disabled = false; button.textContent = 'Sync now'; }
+  }
+}
+
+function performanceEntryPayload() {
+  const payload = {};
+  Object.keys(PERF_ENTRY_FIELDS).forEach(function (key) {
+    const el = $(PERF_ENTRY_FIELDS[key]);
+    if (el) payload[key] = el.value;
+  });
+  return payload;
+}
+
+async function savePerformanceEntry() {
+  if (!currentTaskId) return;
+  const entryId = fieldValue('perf-entry-id');
+  const url = entryId
+    ? '/api/task/' + currentTaskId + '/performance/' + encodeURIComponent(entryId)
+    : '/api/task/' + currentTaskId + '/performance';
+  const button = $('perf-save-entry');
+  if (button) button.disabled = true;
+  try {
+    const resp = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(performanceEntryPayload())
+    });
+    const data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+    if (data.performance) {
+      currentPerformance = data.performance;
+      renderPerformance();
+    }
+    clearPerformanceEntryForm();
+    perfToast(entryId ? 'Snapshot updated' : 'Snapshot saved');
+  } catch (err) {
+    showInfoModal(err.message || 'Could not save performance snapshot');
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function deletePerformanceEntry(entryId) {
+  if (!currentTaskId || !entryId) return;
+  if (!confirm('Delete this manual performance snapshot?')) return;
+  try {
+    const resp = await fetch('/api/task/' + currentTaskId + '/performance/' + encodeURIComponent(entryId), { method: 'DELETE' });
+    const data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+    if (data.performance) {
+      currentPerformance = data.performance;
+      renderPerformance();
+    }
+    perfToast('Snapshot deleted');
+  } catch (err) {
+    showInfoModal(err.message || 'Could not delete snapshot');
+  }
+}
+
+async function saveBoostProfile() {
+  if (!currentTaskId) return;
+  const payload = {
+    provider: (currentPerformance && currentPerformance.profile && currentPerformance.profile.provider) || 'meta',
+    objective: fieldValue('perf-objective'), manual_status: fieldValue('perf-manual-status'),
+    start_date: fieldValue('perf-start-date'), end_date: fieldValue('perf-end-date'),
+    budget: fieldValue('perf-budget'), currency: fieldValue('perf-currency'),
+    target_metric: fieldValue('perf-target-metric'), target_value: fieldValue('perf-target-value'),
+    external_ad_id: fieldValue('perf-external-ad-id'),
+    tracking_ended: $('perf-tracking-ended') ? $('perf-tracking-ended').checked : false
+  };
+  const button = $('perf-save-boost');
+  if (button) button.disabled = true;
+  try {
+    const resp = await fetch('/api/task/' + currentTaskId + '/boost-profile', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+    const data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+    if (data.performance) {
+      currentPerformance = data.performance;
+      renderPerformance();
+    }
+    perfToast('Boost settings saved');
+  } catch (err) {
+    showInfoModal(err.message || 'Could not save boost settings');
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function uploadPerformanceImages() {
+  if (!currentTaskId) return;
+  const input = $('perf-image-file');
+  const errorBox = $('perf-upload-error');
+  if (errorBox) errorBox.textContent = '';
+  const files = input && input.files ? Array.from(input.files) : [];
+  if (!files.length) {
+    if (errorBox) errorBox.textContent = 'Choose at least one image first.';
+    return;
+  }
+  const button = $('perf-upload-images');
+  if (button) button.disabled = true;
+  const caption = fieldValue('perf-image-caption').trim();
+  const include = $('perf-image-include') ? $('perf-image-include').checked : true;
+  const errors = [];
+  for (const file of files) {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('caption', caption);
+    formData.append('include_in_report', include ? '1' : '0');
+    try {
+      const resp = await fetch('/api/task/' + currentTaskId + '/performance/images', { method: 'POST', body: formData });
+      const data = await resp.json().catch(function () { return {}; });
+      if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+    } catch (err) {
+      errors.push(file.name + ': ' + (err.message || 'upload failed'));
+    }
+  }
+  if (input) input.value = '';
+  if ($('perf-image-caption')) $('perf-image-caption').value = '';
+  if (errors.length && errorBox) errorBox.textContent = errors.join(' · ');
+  await fetchPerformance(currentTaskId, false);
+  perfToast(errors.length ? 'Some images failed to upload' : 'Images uploaded');
+  if (button) button.disabled = false;
+}
+
+async function updatePerformanceImage(imageId, payload) {
+  try {
+    const resp = await fetch('/api/performance-images/' + encodeURIComponent(imageId), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+    const data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+    if (currentTaskId) await fetchPerformance(currentTaskId, false);
+  } catch (err) {
+    showInfoModal(err.message || 'Could not update image');
+  }
+}
+
+async function deletePerformanceImage(imageId) {
+  if (!confirm('Delete this image from the task report?')) return;
+  try {
+    const resp = await fetch('/api/performance-images/' + encodeURIComponent(imageId), { method: 'DELETE' });
+    const data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+    if (currentTaskId) await fetchPerformance(currentTaskId, false);
+    perfToast('Image deleted');
+  } catch (err) {
+    showInfoModal(err.message || 'Could not delete image');
+  }
+}
+
 document.addEventListener('DOMContentLoaded', function () {
   document.querySelectorAll('[data-picker-target]').forEach(function (button) {
     button.addEventListener('click', function (event) {
@@ -1083,6 +1543,17 @@ document.addEventListener('DOMContentLoaded', function () {
       }
     }
   });
+
+  const perfSaveEntry = $('perf-save-entry');
+  if (perfSaveEntry) perfSaveEntry.addEventListener('click', savePerformanceEntry);
+  const perfCancelEdit = $('perf-cancel-edit');
+  if (perfCancelEdit) perfCancelEdit.addEventListener('click', clearPerformanceEntryForm);
+  const perfSaveBoost = $('perf-save-boost');
+  if (perfSaveBoost) perfSaveBoost.addEventListener('click', saveBoostProfile);
+  const perfSync = $('perf-sync-now');
+  if (perfSync) perfSync.addEventListener('click', function () { syncPerformance(false); });
+  const perfUpload = $('perf-upload-images');
+  if (perfUpload) perfUpload.addEventListener('click', uploadPerformanceImages);
 
   const contentInput = $('drawer-content');
   if (contentInput) {

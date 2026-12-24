@@ -18,12 +18,17 @@
   let grain = 'day';
 
   const metricConfig = {
-    completed: { label: 'Completed content', color: '#5ed8f7', available: true },
-    reach: { label: 'Reach', color: '#8b97ff', available: false },
-    impressions: { label: 'Impressions', color: '#8b97ff', available: false },
-    engagement: { label: 'Engagement', color: '#4ee0ae', available: false },
-    engagement_rate: { label: 'Engagement rate', color: '#f8c45c', available: false },
+    completed: { label: 'Completed content', color: '#5ed8f7' },
+    reach: { label: 'Reach', color: '#8b97ff' },
+    impressions: { label: 'Impressions', color: '#8b97ff' },
+    engagement: { label: 'Engagement', color: '#4ee0ae' },
+    engagement_rate: { label: 'Engagement rate', color: '#f8c45c' },
   };
+
+  function metricAvailable(key) {
+    if (key === 'completed') return true;
+    return series.some((item) => item[key] !== null && item[key] !== undefined);
+  }
 
   function esc(value) {
     return String(value == null ? '' : value)
@@ -92,17 +97,21 @@
   function renderChart() {
     if (!chart || !wrap) return;
     const config = metricConfig[metric] || metricConfig.completed;
-    if (!config.available) {
+    if (!metricAvailable(metric)) {
       chart.innerHTML = '';
       if (unavailable) unavailable.hidden = false;
       if (tooltip) tooltip.hidden = true;
       if (legendLabel) legendLabel.textContent = config.label;
-      if (legendNote) legendNote.textContent = 'No authorized platform analytics source is connected. This measure is not estimated.';
+      if (legendNote) legendNote.textContent = 'No performance data is available for this metric in the selected period. Add manual check-ins or connect Meta.';
       return;
     }
     if (unavailable) unavailable.hidden = true;
     if (legendLabel) legendLabel.textContent = config.label;
-    if (legendNote) legendNote.textContent = 'Completed is a workflow state. It does not verify that a platform publication succeeded.';
+    if (legendNote) {
+      legendNote.textContent = metric === 'completed'
+        ? 'Completed is a workflow state. It does not verify that a platform publication succeeded.'
+        : 'Shown from ' + ((data.external && data.external.source) || 'performance') + ' performance data. Self-reported figures are labeled as such.';
+    }
     const pointsData = aggregate(series, metric);
     const width = 920;
     const height = 280;
@@ -213,6 +222,10 @@
         if (sortSelect.value === 'quality') {
           return Number(b.dataset.quality || 0) - Number(a.dataset.quality || 0);
         }
+        if (['reach', 'engagement', 'engagement_rate', 'impressions'].includes(sortSelect.value)) {
+          const attr = sortSelect.value === 'engagement_rate' ? 'engagementRate' : sortSelect.value;
+          return Number(b.dataset[attr] || 0) - Number(a.dataset[attr] || 0);
+        }
         return String(b.dataset.date || '').localeCompare(String(a.dataset.date || ''));
       });
       rows.forEach((row) => tbody.appendChild(row));
@@ -239,11 +252,14 @@
       )).join('');
     }
     if (platforms) {
-      platforms.innerHTML = '<table><thead><tr><th>Platform</th><th>Scheduled</th><th>Completed</th><th>Completion</th><th>Analytics</th></tr></thead><tbody>' +
-        (data.platforms || []).map((row) => (
-          '<tr><td>' + esc(row.name) + '</td><td>' + fmt(row.scheduled) + '</td><td>' + fmt(row.completed) + '</td><td>' +
-          (row.completion_rate == null ? '—' : esc(row.completion_rate) + '%') + '</td><td>Unavailable</td></tr>'
-        )).join('') + '</tbody></table>';
+      platforms.innerHTML = '<table><thead><tr><th>Platform</th><th>Scheduled</th><th>Completed</th><th>Completion</th><th>Reach</th><th>Engagement</th></tr></thead><tbody>' +
+        (data.platforms || []).map((row) => {
+          const ext = row.external || {};
+          return '<tr><td>' + esc(row.name) + '</td><td>' + fmt(row.scheduled) + '</td><td>' + fmt(row.completed) + '</td><td>' +
+            (row.completion_rate == null ? '—' : esc(row.completion_rate) + '%') + '</td><td>' +
+            (ext.reach == null ? 'Unavailable' : fmt(ext.reach)) + '</td><td>' +
+            (ext.engagement == null ? 'Unavailable' : fmt(ext.engagement)) + '</td></tr>';
+        }).join('') + '</tbody></table>';
     }
     if (pillars) {
       pillars.innerHTML = '<table><thead><tr><th>Pillar</th><th>Ideas</th><th>Scheduled</th><th>Completed</th></tr></thead><tbody>' +

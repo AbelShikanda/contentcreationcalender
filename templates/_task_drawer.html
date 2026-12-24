@@ -44,6 +44,7 @@
           <button type="button" class="editor-tab active" data-editor-tab="content" role="tab" aria-selected="true">Content</button>
           <button type="button" class="editor-tab" data-editor-tab="media" role="tab" aria-selected="false">Media</button>
           <button type="button" class="editor-tab" data-editor-tab="revisions" role="tab" aria-selected="false">Revisions</button>
+          <button type="button" class="editor-tab" data-editor-tab="performance" role="tab" aria-selected="false">Performance</button>
         </div>
 
         <div class="editor-scroll" id="editor-scroll">
@@ -157,6 +158,191 @@
               </div>
               <div id="revision-list" class="revision-list">
                 <div class="editor-empty">No revisions yet.</div>
+              </div>
+            </section>
+          </div>
+
+          <div class="editor-pane" data-editor-pane="performance">
+            <div class="editor-intro">
+              <p>Track boosting progress, log manual check-ins and attach screenshots for the client report.</p>
+            </div>
+            <section class="editor-section perf-overview">
+              <div class="editor-section-head">
+                <div>
+                  <h3>Performance summary</h3>
+                  <p class="editor-sub" id="perf-source-note">No performance data yet.</p>
+                </div>
+                <span class="ws-status level-muted" id="perf-status-badge">Not set</span>
+              </div>
+              <div class="perf-report-actions">
+                <a class="btn btn-sm editor-primary" id="perf-open-report" href="#" target="_blank" rel="noopener">Client report</a>
+                <a class="btn btn-sm" id="perf-download-pdf" href="#">PDF</a>
+                <a class="btn btn-sm" id="perf-download-xlsx" href="#">Excel</a>
+                <button type="button" class="btn btn-sm" id="perf-sync-now">Sync now</button>
+              </div>
+              <p class="perf-sync-note" id="perf-sync-note">Connect Meta in Settings to sync boosted ad insights.</p>
+              <div class="perf-cards" id="perf-summary-cards"></div>
+              <div class="perf-targets" id="perf-targets"></div>
+            </section>
+            <section class="editor-section">
+              <div class="editor-section-head">
+                <div>
+                  <h3>Boost setup</h3>
+                  <p class="editor-sub">Manual status applies when no Meta ad is linked. Meta effective status overrides it when connected.</p>
+                </div>
+              </div>
+              <div class="perf-form-grid">
+                <label class="editor-label">Objective
+                  <select id="perf-objective" class="editor-input">
+                    <option value="">None</option>
+                    <option value="awareness">Awareness</option>
+                    <option value="engagement">Engagement</option>
+                    <option value="traffic">Traffic</option>
+                    <option value="messages">Messages</option>
+                    <option value="leads">Leads</option>
+                    <option value="sales">Sales</option>
+                  </select>
+                </label>
+                <label class="editor-label">Manual status
+                  <select id="perf-manual-status" class="editor-input">
+                    <option value="">Not set</option>
+                    <option value="active">Active</option>
+                    <option value="paused">Paused</option>
+                    <option value="ended">Ended</option>
+                  </select>
+                </label>
+                <label class="editor-label">Start date
+                  <input type="date" id="perf-start-date" class="editor-input">
+                </label>
+                <label class="editor-label">End date
+                  <input type="date" id="perf-end-date" class="editor-input">
+                </label>
+                <label class="editor-label">Budget
+                  <input type="number" step="0.01" min="0" id="perf-budget" class="editor-input" placeholder="0.00">
+                </label>
+                <label class="editor-label">Currency
+                  <input type="text" maxlength="8" id="perf-currency" class="editor-input" placeholder="USD">
+                </label>
+                <label class="editor-label">Target metric
+                  <select id="perf-target-metric" class="editor-input">
+                    <option value="">None</option>
+                    <option value="impressions">Impressions</option>
+                    <option value="reach">Reach</option>
+                    <option value="clicks">Clicks</option>
+                    <option value="engagements">Engagements</option>
+                    <option value="messages_started">Messages started</option>
+                    <option value="whatsapp_conversations">WhatsApp conversations</option>
+                    <option value="leads">Leads</option>
+                    <option value="conversions">Conversions</option>
+                    <option value="spend">Spend</option>
+                    <option value="revenue">Revenue</option>
+                  </select>
+                </label>
+                <label class="editor-label">Target value
+                  <input type="number" step="0.01" min="0" id="perf-target-value" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label perf-grid-wide">Meta ad ID
+                  <input type="text" id="perf-external-ad-id" class="editor-input" placeholder="e.g. 120345678901234" autocomplete="off">
+                </label>
+                <label class="perf-check perf-grid-wide">
+                  <input type="checkbox" id="perf-tracking-ended"> End tracking (stop API sync for this task)
+                </label>
+              </div>
+              <div class="editor-actions">
+                <button type="button" class="btn editor-primary" id="perf-save-boost">Save boost settings</button>
+              </div>
+            </section>
+            <section class="editor-section">
+              <div class="editor-section-head">
+                <div>
+                  <h3>Log performance update</h3>
+                  <p class="editor-sub">Manual check-ins are cumulative snapshots. Likes, comments, shares and saves roll into engagements automatically.</p>
+                </div>
+              </div>
+              <input type="hidden" id="perf-entry-id">
+              <div class="perf-form-grid perf-entry-grid">
+                <label class="editor-label">Check-in date
+                  <input type="date" id="perf-entry-date" class="editor-input">
+                </label>
+                <label class="editor-label">Spend
+                  <input type="number" step="0.01" min="0" id="perf-spend" class="editor-input" placeholder="0.00">
+                </label>
+                <label class="editor-label">Impressions
+                  <input type="number" step="1" min="0" id="perf-impressions" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">Reach
+                  <input type="number" step="1" min="0" id="perf-reach" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">Clicks
+                  <input type="number" step="1" min="0" id="perf-clicks" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">Link clicks
+                  <input type="number" step="1" min="0" id="perf-link-clicks" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">Likes / reactions
+                  <input type="number" step="1" min="0" id="perf-reactions" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">Comments
+                  <input type="number" step="1" min="0" id="perf-comments" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">Shares
+                  <input type="number" step="1" min="0" id="perf-shares" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">Saves
+                  <input type="number" step="1" min="0" id="perf-saves" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">Video views
+                  <input type="number" step="1" min="0" id="perf-video-views" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">Messages started
+                  <input type="number" step="1" min="0" id="perf-messages-started" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">WhatsApp conversations <small>optional</small>
+                  <input type="number" step="1" min="0" id="perf-whatsapp" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">Leads
+                  <input type="number" step="1" min="0" id="perf-leads" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">Conversions
+                  <input type="number" step="1" min="0" id="perf-conversions" class="editor-input" placeholder="0">
+                </label>
+                <label class="editor-label">Revenue
+                  <input type="number" step="0.01" min="0" id="perf-revenue" class="editor-input" placeholder="0.00">
+                </label>
+                <label class="editor-label perf-grid-wide">Notes
+                  <input type="text" id="perf-notes" class="editor-input" placeholder="Audience, placements, creative learnings…" autocomplete="off">
+                </label>
+              </div>
+              <div class="editor-actions">
+                <button type="button" class="btn editor-primary" id="perf-save-entry">Save snapshot</button>
+                <button type="button" class="btn btn-sm" id="perf-cancel-edit" hidden>Cancel edit</button>
+              </div>
+            </section>
+            <section class="editor-section">
+              <div class="editor-section-head">
+                <h3>Performance history</h3>
+                <span class="editor-kicker" id="perf-history-count">0 records</span>
+              </div>
+              <div id="perf-history" class="perf-history">
+                <div class="editor-empty">No performance records yet.</div>
+              </div>
+            </section>
+            <section class="editor-section">
+              <div class="editor-section-head">
+                <div>
+                  <h3>Images &amp; creative</h3>
+                  <p class="editor-sub">Attached images appear in this task's client report, PDF and Excel export. Toggle each image off to exclude it.</p>
+                </div>
+              </div>
+              <div class="perf-upload-row">
+                <input type="file" id="perf-image-file" accept="image/png,image/jpeg,image/webp" multiple>
+                <input type="text" id="perf-image-caption" class="editor-input" placeholder="Caption (optional)" maxlength="240">
+                <label class="perf-check"><input type="checkbox" id="perf-image-include" checked> Include in report</label>
+                <button type="button" class="btn editor-primary" id="perf-upload-images">Upload images</button>
+              </div>
+              <p class="perf-upload-error" id="perf-upload-error"></p>
+              <div id="perf-image-gallery" class="perf-gallery">
+                <div class="editor-empty">No images attached yet.</div>
               </div>
             </section>
           </div>

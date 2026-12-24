@@ -437,7 +437,8 @@ def _cta(brand, idea, variant=0):
 def _knowledge_paragraph(brand, knowledge):
     documents = knowledge.get("documents") or []
     if documents:
-        doc = documents[0]
+        uploaded = [item for item in documents if item.get("kind") == "document"]
+        doc = uploaded[0] if uploaded else documents[0]
         snippet = _clean(doc.get("snippet"), 320)
         title = _clean(doc.get("title"))
         prefix = ("From our knowledge base (" + title + "): ") if title else "From our knowledge base: "
